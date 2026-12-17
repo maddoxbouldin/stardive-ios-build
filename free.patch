@@ -204,6 +204,36 @@ index 8e8e17f..1095f50 100644
 +        }.panel()
      }
  }
+diff --git a/App/IslandController.swift b/App/IslandController.swift
+index 033abe7..8251033 100644
+--- a/App/IslandController.swift
++++ b/App/IslandController.swift
+@@ -42,6 +42,16 @@ final class IslandController {
+         }
+     }
+ 
++    func setMuted(_ muted: Bool) {
++        guard var state = wanted else { return }
++        state.muted = muted
++        if state.phase == .listening {
++            state.label = muted ? "Muted" : "Listening"
++            state.heard = ""
++        }
++        set(state)
++    }
++
+     func set(_ state: State) {
+         guard activity != nil, state != wanted else { return }
+         wanted = state
+@@ -75,7 +85,7 @@ final class IslandController {
+         updatesSent += 1
+         // A newer state may have arrived while the update was in flight.
+         if self.wanted != shown {
+-            set(self.wanted!)
++            if let next = self.wanted { self.wanted = nil; set(next) }
+         }
+     }
+ }
 diff --git a/App/SecretStore.swift b/App/SecretStore.swift
 index 72b0c92..8609843 100644
 --- a/App/SecretStore.swift
@@ -227,7 +257,7 @@ index 72b0c92..8609843 100644
      }
  
 diff --git a/App/SessionController.swift b/App/SessionController.swift
-index df8e1b9..e46c250 100644
+index df8e1b9..08c3d8a 100644
 --- a/App/SessionController.swift
 +++ b/App/SessionController.swift
 @@ -2,6 +2,7 @@ import ActionModels
@@ -270,7 +300,7 @@ index df8e1b9..e46c250 100644
      private let mic = MicCapture()
      /// Apple's on-device recogniser, used when no Soniox key is stored.
      private let appleSpeech = SpeechPipeline()
-@@ -46,7 +58,7 @@ final class SessionController: ObservableObject {
+@@ -46,13 +58,17 @@ final class SessionController: ObservableObject {
      private var phone: RunnerClient?
      private var work: [Task<Void, Never>] = []
      private var meter: Timer?
@@ -279,7 +309,17 @@ index df8e1b9..e46c250 100644
      private var startedAt: Date?
      private var modelName = ""
      private var lastTask: TaskMetrics?
-@@ -71,6 +83,7 @@ final class SessionController: ObservableObject {
+     private var log = SessionLog()
+ 
+     private init() {
++        NotificationCenter.default.addObserver(forName: .stardiveMicRequested, object: nil, queue: .main) { [weak self] notification in
++            guard let next = notification.object as? Bool else { return }
++            Task { @MainActor in await self?.setMuted(next) }
++        }
+         NotificationCenter.default.addObserver(forName: .stardiveStopRequested, object: nil, queue: .main) { [weak self] _ in
+             Task { @MainActor in await self?.stop() }
+         }
+@@ -71,6 +87,7 @@ final class SessionController: ObservableObject {
          defer { isStarting = false }
          problem = ""
          utterances = []
@@ -287,7 +327,7 @@ index df8e1b9..e46c250 100644
          lastTask = nil
          log.add("session started")
          phase = .thinking
-@@ -83,7 +96,10 @@ final class SessionController: ObservableObject {
+@@ -83,7 +100,10 @@ final class SessionController: ObservableObject {
              let model = try makeModel()
              let phone = try await connectRunner()
              self.phone = phone
@@ -299,7 +339,7 @@ index df8e1b9..e46c250 100644
              self.loop = loop
              modelName = model.name
              ignoresSpeech = !listening
-@@ -102,6 +118,10 @@ final class SessionController: ObservableObject {
+@@ -102,6 +122,10 @@ final class SessionController: ObservableObject {
              return
          }
  
@@ -310,7 +350,7 @@ index df8e1b9..e46c250 100644
          isRunning = true
          startedAt = .now
          if !island.lastError.isEmpty { problem = island.lastError }
-@@ -123,6 +143,18 @@ final class SessionController: ObservableObject {
+@@ -123,6 +147,18 @@ final class SessionController: ObservableObject {
      }
  
      private func teardown() async {
@@ -329,7 +369,7 @@ index df8e1b9..e46c250 100644
          meter?.invalidate()
          meter = nil
          work.forEach { $0.cancel() }
-@@ -141,27 +173,22 @@ final class SessionController: ObservableObject {
+@@ -141,27 +177,22 @@ final class SessionController: ObservableObject {
  
      // MARK: - Parts
  
@@ -371,7 +411,7 @@ index df8e1b9..e46c250 100644
      }
  
      /// Uses the stored pairing with the on-phone runner, or asks the user to approve a new one.
-@@ -185,29 +212,104 @@ final class SessionController: ObservableObject {
+@@ -185,29 +216,106 @@ final class SessionController: ObservableObject {
          return client
      }
  
@@ -382,6 +422,7 @@ index df8e1b9..e46c250 100644
 +        let ticket = inputID
 +        defer { if ticket == inputID { switchingMic = false } }
 +        muted = value
++        island.setMuted(value)
 +        wakeAvailable = false
 +        problem = ""
 +        heard = ""
@@ -403,6 +444,7 @@ index df8e1b9..e46c250 100644
 +        } catch {
 +            guard inputID == ticket, isRunning else { return }
 +            muted = true
++            island.setMuted(true)
 +            problem = value ? "Voice wake unavailable. Tap Unmute." : error.localizedDescription
 +        }
 +        if phase == .listening { show(.listening, muted ? "Muted" : "Listening", heard: "") }
@@ -493,7 +535,7 @@ index df8e1b9..e46c250 100644
      }
  
      private func follow(_ loop: AgentLoop) {
-@@ -233,9 +335,15 @@ final class SessionController: ObservableObject {
+@@ -233,9 +341,15 @@ final class SessionController: ObservableObject {
          guard let loop else { return }
          switch event {
          case .partial(let text):
@@ -510,7 +552,7 @@ index df8e1b9..e46c250 100644
              utterances.append(text)
              log.add("heard: \(text)")
              Task { await loop.handle(utterance: text) }
-@@ -245,10 +353,15 @@ final class SessionController: ObservableObject {
+@@ -245,10 +359,15 @@ final class SessionController: ObservableObject {
          }
      }
  
@@ -527,7 +569,7 @@ index df8e1b9..e46c250 100644
          log.add("injected: \(text)")
          await loop.handle(utterance: text)
      }
-@@ -285,15 +398,16 @@ final class SessionController: ObservableObject {
+@@ -285,15 +404,16 @@ final class SessionController: ObservableObject {
  
      private func apply(_ status: AgentStatus) {
          let phase = Phase(rawValue: status.phase.rawValue) ?? .listening
@@ -542,11 +584,11 @@ index df8e1b9..e46c250 100644
 +        self.label = muted && phase == .listening ? "Muted" : label
          self.heard = heard
 -        island.set(.init(phase: phase, label: label, heard: heard, countdown: countdown))
-+        island.set(.init(phase: phase, label: self.label, heard: String(heard.prefix(150)), countdown: countdown))
++        island.set(.init(phase: phase, label: self.label, heard: String(heard.prefix(150)), countdown: countdown, muted: muted))
      }
  
      private func describe(_ error: Error) -> String {
-@@ -319,7 +433,7 @@ final class SessionController: ObservableObject {
+@@ -319,7 +439,7 @@ final class SessionController: ObservableObject {
              "audio_buffers": audio.buffers,
              "audio_level": audio.level,
              "model": modelName,
@@ -701,3 +743,82 @@ index fb5d81f..920dc2b 100644
      func testObserveWithoutARootAsksDeviceInfoForTheScreenOnce() async throws {
          let runner = try await FakeRunner { call in
              switch call.method {
+diff --git a/Shared/StardiveActivityAttributes.swift b/Shared/StardiveActivityAttributes.swift
+index 061ee2c..23763df 100644
+--- a/Shared/StardiveActivityAttributes.swift
++++ b/Shared/StardiveActivityAttributes.swift
+@@ -26,6 +26,7 @@ struct StardiveActivityAttributes: ActivityAttributes {
+         var heard: String
+         /// Whole seconds left before a risky action runs; nil when nothing is pending.
+         var countdown: Int?
++        var muted: Bool = false
+     }
+ 
+     var startedAt: Date
+diff --git a/Shared/StopSessionIntent.swift b/Shared/StopSessionIntent.swift
+index 234a77d..269ff2f 100644
+--- a/Shared/StopSessionIntent.swift
++++ b/Shared/StopSessionIntent.swift
+@@ -1,7 +1,20 @@
+ import AppIntents
+ import Foundation
+ 
++struct SetMicIntent: LiveActivityIntent {
++    static var title: LocalizedStringResource = "Set Stardive microphone"
++    static var isDiscoverable: Bool = false
++    @Parameter(title: "Muted") var muted: Bool
++    init() {}
++    init(muted: Bool) { self.muted = muted }
++    @MainActor func perform() async throws -> some IntentResult {
++        NotificationCenter.default.post(name: .stardiveMicRequested, object: muted)
++        return .result()
++    }
++}
++
+ extension Notification.Name {
++    static let stardiveMicRequested = Notification.Name("stardive.micRequested")
+     static let stardiveStopRequested = Notification.Name("stardive.stopRequested")
+     static let stardiveCancelRequested = Notification.Name("stardive.cancelRequested")
+ }
+diff --git a/Widgets/StardiveLiveActivity.swift b/Widgets/StardiveLiveActivity.swift
+index 7ee33cf..29aee96 100644
+--- a/Widgets/StardiveLiveActivity.swift
++++ b/Widgets/StardiveLiveActivity.swift
+@@ -20,9 +20,12 @@ struct StardiveLiveActivity: Widget {
+         } dynamicIsland: { context in
+             DynamicIsland {
+                 DynamicIslandExpandedRegion(.leading) {
+-                    PhaseIcon(phase: context.state.phase)
+-                        .font(.title2)
+-                        .padding(.leading, 6)
++                    Button(intent: SetMicIntent(muted: !context.state.muted)) {
++                        Image(systemName: context.state.muted ? "mic.slash.fill" : "mic.fill")
++                            .font(.headline).frame(width: 32, height: 30)
++                    }
++                    .accessibilityLabel(context.state.muted ? "Unmute" : "Mute")
++                    .tint(context.state.muted ? Color.orange : Color.white)
+                 }
+                 DynamicIslandExpandedRegion(.center) {
+                     Text(context.state.label)
+@@ -33,7 +36,7 @@ struct StardiveLiveActivity: Widget {
+                     SessionButton(state: context.state)
+                 }
+                 DynamicIslandExpandedRegion(.bottom) {
+-                    Text(context.state.heard.isEmpty ? "Say what you want done." : context.state.heard)
++                    Text(context.state.heard.isEmpty ? (context.state.muted ? "Voice input muted" : "Ready") : context.state.heard)
+                         .font(.subheadline)
+                         .foregroundStyle(.secondary)
+                         .lineLimit(2)
+@@ -57,9 +60,9 @@ struct StardiveLiveActivity: Widget {
+ 
+ private func phaseTint(for phase: StardiveActivityAttributes.Phase) -> Color {
+     switch phase {
+-    case .listening: .cyan
+-    case .thinking: .indigo
+-    case .acting: .blue
++    case .listening: .white
++    case .thinking: .white
++    case .acting: .white
+     case .confirming: .orange
+     case .done: .green
+     case .error: .red
