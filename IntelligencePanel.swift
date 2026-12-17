@@ -71,8 +71,7 @@ private struct OpenAIOptions: View {
                     }
                 }.labelsHidden().pickerStyle(.menu).tint(.secondary)
             }
-            Divider()
-            ReasoningMenu(choice: choice).id(model)
+
         }
         .font(.subheadline.weight(.medium))
         .foregroundStyle(.primary)
@@ -87,9 +86,15 @@ private struct SessionOptions: View {
     @AppStorage("limitCalls") private var limit = true
     @AppStorage("fullAccess") private var full = false
     @State private var warning = false
+    @AppStorage("commandProvider") private var mode = "local"
+    @AppStorage("openAI.model") private var model = GPTChoice.luna.rawValue
 
     var body: some View {
         VStack(spacing: 12) {
+            if mode == "luna" {
+                ReasoningMenu(choice: GPTChoice(rawValue: model) ?? .luna).id(model)
+                Divider()
+            }
             LabeledContent("Dictation") {
                 Picker("Dictation", selection: $dictation) {
                     ForEach(DictationChoice.allCases) { option in
@@ -127,12 +132,15 @@ private struct SessionOptions: View {
             } message: {
                 Text("Stardive will skip its countdown, even for sending messages, purchases and deletions. This stays on until switched off. iOS permissions still apply.")
             }
-        }.toggleStyle(.switch).tint(.orange).panel()
+        }.toggleStyle(.switch).tint(.orange)
     }
 }
 
 struct IntelligencePanel: View {
     @AppStorage("commandProvider") private var mode = "local"
+    @AppStorage("customDirections") private var directions = ""
+    @State private var expanded = false
+    @FocusState private var editing: Bool
     @State private var key = ""
     @State private var saved = false
     @State private var error = ""
@@ -190,6 +198,27 @@ struct IntelligencePanel: View {
         .onAppear { refresh() }
         .onChange(of: mode) { _, _ in refresh() }
 
-        SessionOptions().font(.subheadline)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Custom Directions").font(.subheadline.weight(.semibold))
+                Spacer()
+                if editing {
+                    Button("Done") { editing = false }.font(.subheadline.weight(.medium)).foregroundStyle(.orange)
+                }
+            }
+            TextField("e.g. Keep answers short and use Maps for directions.", text: $directions, axis: .vertical)
+                .font(.subheadline).lineLimit(2...6).focused($editing)
+                .accessibilityLabel("Custom Directions").privacySensitive()
+                .padding(12).background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+            if editing {
+                Text("Saved on this iPhone and included with each task.").font(.caption).foregroundStyle(.secondary)
+            }
+        }.panel()
+
+        DisclosureGroup(isExpanded: $expanded) {
+            SessionOptions().font(.subheadline).padding(.top, 14)
+        } label: {
+            Label("Additional Options", systemImage: "slider.horizontal.3").font(.subheadline.weight(.semibold))
+        }.tint(.secondary).panel()
     }
 }

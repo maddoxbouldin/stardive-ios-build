@@ -257,7 +257,7 @@ index 72b0c92..8609843 100644
      }
  
 diff --git a/App/SessionController.swift b/App/SessionController.swift
-index df8e1b9..08c3d8a 100644
+index df8e1b9..370054b 100644
 --- a/App/SessionController.swift
 +++ b/App/SessionController.swift
 @@ -2,6 +2,7 @@ import ActionModels
@@ -327,7 +327,7 @@ index df8e1b9..08c3d8a 100644
          lastTask = nil
          log.add("session started")
          phase = .thinking
-@@ -83,7 +100,10 @@ final class SessionController: ObservableObject {
+@@ -83,7 +100,12 @@ final class SessionController: ObservableObject {
              let model = try makeModel()
              let phone = try await connectRunner()
              self.phone = phone
@@ -335,11 +335,13 @@ index df8e1b9..08c3d8a 100644
 +            let limit = min(100, max(1, UserDefaults.standard.object(forKey: "planningCalls") as? Int ?? 24))
 +            let limited = UserDefaults.standard.object(forKey: "limitCalls") as? Bool ?? true
 +            let full = UserDefaults.standard.bool(forKey: "fullAccess")
-+            let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model, config: .init(maxActions: limited ? max(25, limit * 2) : Int.max, maxModelCalls: limited ? limit : Int.max, confirmationSeconds: full ? 0 : 5, startsWhileSpeaking: false))
++            var options = AgentLoopConfig(maxActions: limited ? max(25, limit * 2) : Int.max, maxModelCalls: limited ? limit : Int.max, confirmationSeconds: full ? 0 : 5, startsWhileSpeaking: false)
++            options.customDirections = UserDefaults.standard.string(forKey: "customDirections") ?? ""
++            let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model, config: options)
              self.loop = loop
              modelName = model.name
              ignoresSpeech = !listening
-@@ -102,6 +122,10 @@ final class SessionController: ObservableObject {
+@@ -102,6 +124,10 @@ final class SessionController: ObservableObject {
              return
          }
  
@@ -350,7 +352,7 @@ index df8e1b9..08c3d8a 100644
          isRunning = true
          startedAt = .now
          if !island.lastError.isEmpty { problem = island.lastError }
-@@ -123,6 +147,18 @@ final class SessionController: ObservableObject {
+@@ -123,6 +149,18 @@ final class SessionController: ObservableObject {
      }
  
      private func teardown() async {
@@ -369,7 +371,7 @@ index df8e1b9..08c3d8a 100644
          meter?.invalidate()
          meter = nil
          work.forEach { $0.cancel() }
-@@ -141,27 +177,22 @@ final class SessionController: ObservableObject {
+@@ -141,27 +179,22 @@ final class SessionController: ObservableObject {
  
      // MARK: - Parts
  
@@ -411,7 +413,7 @@ index df8e1b9..08c3d8a 100644
      }
  
      /// Uses the stored pairing with the on-phone runner, or asks the user to approve a new one.
-@@ -185,29 +216,106 @@ final class SessionController: ObservableObject {
+@@ -185,29 +218,106 @@ final class SessionController: ObservableObject {
          return client
      }
  
@@ -535,7 +537,7 @@ index df8e1b9..08c3d8a 100644
      }
  
      private func follow(_ loop: AgentLoop) {
-@@ -233,9 +341,15 @@ final class SessionController: ObservableObject {
+@@ -233,9 +343,15 @@ final class SessionController: ObservableObject {
          guard let loop else { return }
          switch event {
          case .partial(let text):
@@ -552,7 +554,7 @@ index df8e1b9..08c3d8a 100644
              utterances.append(text)
              log.add("heard: \(text)")
              Task { await loop.handle(utterance: text) }
-@@ -245,10 +359,15 @@ final class SessionController: ObservableObject {
+@@ -245,10 +361,15 @@ final class SessionController: ObservableObject {
          }
      }
  
@@ -569,7 +571,7 @@ index df8e1b9..08c3d8a 100644
          log.add("injected: \(text)")
          await loop.handle(utterance: text)
      }
-@@ -285,15 +404,16 @@ final class SessionController: ObservableObject {
+@@ -285,15 +406,16 @@ final class SessionController: ObservableObject {
  
      private func apply(_ status: AgentStatus) {
          let phase = Phase(rawValue: status.phase.rawValue) ?? .listening
@@ -588,7 +590,7 @@ index df8e1b9..08c3d8a 100644
      }
  
      private func describe(_ error: Error) -> String {
-@@ -319,7 +439,7 @@ final class SessionController: ObservableObject {
+@@ -319,7 +441,7 @@ final class SessionController: ObservableObject {
              "audio_buffers": audio.buffers,
              "audio_level": audio.level,
              "model": modelName,
@@ -629,7 +631,7 @@ index 57b4e3a..05ebfae 100644
          lock.lock()
          self.request = request
 diff --git a/Core/ActionModels/Sources/ActionModels/ActionPrompt.swift b/Core/ActionModels/Sources/ActionModels/ActionPrompt.swift
-index 94aebf1..3a864cb 100644
+index 94aebf1..9002f19 100644
 --- a/Core/ActionModels/Sources/ActionModels/ActionPrompt.swift
 +++ b/Core/ActionModels/Sources/ActionModels/ActionPrompt.swift
 @@ -34,6 +34,8 @@ public enum ActionPrompt {
@@ -650,6 +652,43 @@ index 94aebf1..3a864cb 100644
          - An instruction marked unfinished is cut off mid-sentence: the user is still speaking, \
          and you will be asked again as they say more. Emit only the steps that are already \
          certain whatever they say next, such as opening the app they named, then stop. If \
+@@ -66,6 +68,7 @@ public enum ActionPrompt {
+         var text = request.sentenceUnfinished
+             ? "Instruction (unfinished, the user is still speaking): \(request.instruction)\n"
+             : "Instruction: \(request.instruction)\n"
++        text = request.directionsPrefix + text
+         if request.history.isEmpty {
+             text += "Steps already taken: none\n"
+         } else {
+diff --git a/Core/AgentLoop/Sources/AgentLoop/AgentLoop.swift b/Core/AgentLoop/Sources/AgentLoop/AgentLoop.swift
+index e86556b..f85989c 100644
+--- a/Core/AgentLoop/Sources/AgentLoop/AgentLoop.swift
++++ b/Core/AgentLoop/Sources/AgentLoop/AgentLoop.swift
+@@ -421,10 +421,11 @@ public actor AgentLoop {
+         guard let assignment, try owns(turn) else { throw CancellationError() }
+         noteSentenceEnd(in: &turn)
+         let early = !assignment.isSpoken
+-        let request = ModelRequest(
++        var request = ModelRequest(
+             instruction: assignment.instruction, observation: observation, history: assignment.history,
+             sentenceUnfinished: early
+         )
++        request.customDirections = config.customDirections
+         turn.metrics.modelCalls += 1
+         if early { turn.metrics.earlyModelCalls += 1 }
+         let call = ModelCall(model: model, request: request)
+diff --git a/Core/AgentLoop/Sources/AgentLoop/AgentLoopConfig.swift b/Core/AgentLoop/Sources/AgentLoop/AgentLoopConfig.swift
+index fc9eca6..c023ada 100644
+--- a/Core/AgentLoop/Sources/AgentLoop/AgentLoopConfig.swift
++++ b/Core/AgentLoop/Sources/AgentLoop/AgentLoopConfig.swift
+@@ -4,6 +4,7 @@ import Foundation
+ public struct AgentLoopConfig: Sendable {
+     /// Phone actions one task may perform before it is stopped with an error.
+     public var maxActions: Int
++    public var customDirections: String = ""
+     /// Model calls one task may make before it is stopped with an error. A task always makes
+     /// its first call.
+     public var maxModelCalls: Int
 diff --git a/Core/AgentLoop/Sources/AgentLoop/StatusText.swift b/Core/AgentLoop/Sources/AgentLoop/StatusText.swift
 index 7537507..663af2f 100644
 --- a/Core/AgentLoop/Sources/AgentLoop/StatusText.swift
@@ -671,10 +710,30 @@ index 7537507..663af2f 100644
  }
  
 diff --git a/Core/AgentLoop/Tests/AgentLoopTests/TaskTests.swift b/Core/AgentLoop/Tests/AgentLoopTests/TaskTests.swift
-index ceab106..70069c6 100644
+index ceab106..e4dd7e9 100644
 --- a/Core/AgentLoop/Tests/AgentLoopTests/TaskTests.swift
 +++ b/Core/AgentLoop/Tests/AgentLoopTests/TaskTests.swift
-@@ -299,10 +299,9 @@ final class TaskTests: XCTestCase {
+@@ -8,6 +8,19 @@ final class TaskTests: XCTestCase {
+ 
+     // MARK: Turns
+ 
++    func testSavedDirectionsStaySeparateAcrossSteps() async {
++        let h = Harness(configure: { $0.customDirections = "  Use Maps\nBe brief  " })
++        h.model.reply(.open(app: "Maps"))
++        h.model.reply(.done(summary: "Opened"))
++        await h.say("navigate")
++        await h.backToListening()
++        XCTAssertEqual(h.model.requests.values.map(\.instruction), ["navigate", "navigate"])
++        XCTAssertEqual(h.model.requests.values.map(\.directionsPrefix), Array(repeating: "Custom directions:\nUse Maps\nBe brief\n\n", count: 2))
++        var empty = h.model.requests.values[0]
++        empty.customDirections = " \n "
++        XCTAssertEqual(empty.directionsPrefix, "")
++    }
++
+     func testASingleBatchRunsInOrderFromOneLook() async {
+         let h = Harness(screen: Screens.calculator)
+         h.model.reply(.tap(element: 2), .tap(element: 5), .tap(element: 3), Screens.equalsKey, .done(summary: "Multiplied"))
+@@ -299,10 +312,9 @@ final class TaskTests: XCTestCase {
          XCTAssertEqual(h.statusLines.suffix(2), ["done Done|Nothing to do", "listening Listening"])
      }
  
@@ -743,6 +802,22 @@ index fb5d81f..920dc2b 100644
      func testObserveWithoutARootAsksDeviceInfoForTheScreenOnce() async throws {
          let runner = try await FakeRunner { call in
              switch call.method {
+diff --git a/Core/StardiveProtocol/Sources/StardiveProtocol/Contract.swift b/Core/StardiveProtocol/Sources/StardiveProtocol/Contract.swift
+index f032646..5aca741 100644
+--- a/Core/StardiveProtocol/Sources/StardiveProtocol/Contract.swift
++++ b/Core/StardiveProtocol/Sources/StardiveProtocol/Contract.swift
+@@ -167,6 +167,11 @@ public struct CompletedStep: Sendable, Equatable {
+ }
+ 
+ public struct ModelRequest: Sendable {
++    public var customDirections = ""
++    public var directionsPrefix: String {
++        let value = customDirections.trimmingCharacters(in: .whitespacesAndNewlines)
++        return value.isEmpty ? "" : "Custom directions:\n\(value)\n\n"
++    }
+     /// What the user asked for, with any later corrections appended on new lines.
+     public var instruction: String
+     public var observation: Observation
 diff --git a/Shared/StardiveActivityAttributes.swift b/Shared/StardiveActivityAttributes.swift
 index 061ee2c..23763df 100644
 --- a/Shared/StardiveActivityAttributes.swift

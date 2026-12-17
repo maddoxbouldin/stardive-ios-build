@@ -46,7 +46,7 @@ struct DevicePlanner: ActionModel {
     static func plan(_ request: ModelRequest) async throws -> [StardiveProtocol.Action] {
         let words = request.instruction.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
         let elements = request.observation.elements
-        if request.history.isEmpty && !request.sentenceUnfinished {
+        if request.directionsPrefix.isEmpty && request.history.isEmpty && !request.sentenceUnfinished {
             if words.lowercased().hasPrefix("open ") {
                 let app = String(words.dropFirst(5))
                 let names = ["calculator","clock","notes","calendar","settings","safari","maps","weather","messages","photos","camera","music","mail","reminders","files","contacts","phone","app store"]
@@ -63,7 +63,7 @@ struct DevicePlanner: ActionModel {
         let screen = ["screen","this","here","looking at","visible","current app","my ","that "]
         if request.history.isEmpty && questions.contains(where: { lower.hasPrefix($0) }) && !screen.contains(where: { lower.contains($0) }) {
             let session = LanguageModelSession(instructions: "Answer the question in two short sentences. You have no live data. If unsure, say so. Never claim to have performed a phone action.")
-            let result = try await session.respond(to: words, options: GenerationOptions(maximumResponseTokens: 256))
+            let result = try await session.respond(to: request.directionsPrefix + words, options: GenerationOptions(maximumResponseTokens: 256))
             return [.say(text: result.content), .done(summary: result.content)]
         }
         let rules = """
@@ -74,7 +74,7 @@ struct DevicePlanner: ActionModel {
         Never repeat a failed action or send, buy, pay, delete or post. Leave final confirmation to the user.
         """
         let history = request.history.suffix(5).map { String("\(ActionLine.format($0.action)) -> \($0.outcome)".prefix(110)) }.joined(separator: "\n")
-        let context = "Goal: \(words)\nPrevious actions:\n\(history)\nApp: \(request.observation.appBundleID) Keyboard: \(request.observation.keyboardVisible)\nVisible controls:\n"
+        let context = request.directionsPrefix + "Goal: \(words)\nPrevious actions:\n\(history)\nApp: \(request.observation.appBundleID) Keyboard: \(request.observation.keyboardVisible)\nVisible controls:\n"
         var controls = ""
         for e in elements {
             let row = "\(e.index) \(e.kind) \(e.label.prefix(60))\n"
