@@ -1,8 +1,41 @@
 diff --git a/App/ContentView.swift b/App/ContentView.swift
-index 8e8e17f..0e887f5 100644
+index 8e8e17f..98d76cf 100644
 --- a/App/ContentView.swift
 +++ b/App/ContentView.swift
-@@ -20,13 +20,15 @@ struct ContentView: View {
+@@ -3,16 +3,28 @@ import SwiftUI
+ struct ContentView: View {
+     @EnvironmentObject private var session: SessionController
+ 
++    @AppStorage("commandProvider") private var mode = "local"
++    @State private var command = ""
++    @FocusState private var typing: Bool
++
++    private func submit() {
++        let instruction = command.trimmingCharacters(in: .whitespacesAndNewlines)
++        guard !instruction.isEmpty, session.isRunning else { return }
++        typing = false
++        command = ""
++        Task { await session.inject(utterance: instruction) }
++    }
++
+     var body: some View {
+-        VStack(spacing: 24) {
++        VStack(spacing: 14) {
+             VStack(spacing: 6) {
+-                Text("Stardive")
++                Text(mode == "luna" ? "Stardive ? Luna" : "Stardive")
+                     .font(.largeTitle.weight(.bold))
+-                Text(session.isRunning ? session.label : "Tap Talk, then leave the app and speak.")
++                Text(session.isRunning ? session.label : "Choose a model to control your iPhone.")
+                     .font(.subheadline)
+                     .foregroundStyle(.secondary)
+             }
+-            .padding(.top, 40)
++            .padding(.top, 18)
+ 
+             LevelBar(level: session.isRunning ? session.level : 0)
+                 .frame(height: 6)
+@@ -20,13 +32,15 @@ struct ContentView: View {
  
              ScrollView {
                  VStack(alignment: .leading, spacing: 10) {
@@ -20,8 +53,31 @@ index 8e8e17f..0e887f5 100644
                          Text(session.heard)
                              .foregroundStyle(.secondary)
                              .frame(maxWidth: .infinity, alignment: .leading)
-@@ -49,11 +51,12 @@ struct ContentView: View {
-                     if session.isRunning { await session.stop() } else { await session.start() }
+@@ -36,6 +50,18 @@ struct ContentView: View {
+                 .padding(.horizontal, 20)
+             }
+ 
++            if session.isRunning {
++                HStack {
++                    TextField("Type a phone command", text: $command)
++                        .focused($typing).submitLabel(.send).onSubmit { submit() }
++                        .textFieldStyle(.roundedBorder)
++                    Button { submit() } label: {
++                        Image(systemName: "arrow.up.circle.fill").font(.title)
++                    }.disabled(command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
++                     .accessibilityLabel("Run command")
++                }.padding(.horizontal, 20)
++            }
++
+             if !session.problem.isEmpty {
+                 Text(session.problem)
+                     .font(.footnote)
+@@ -46,14 +72,15 @@ struct ContentView: View {
+ 
+             Button {
+                 Task {
+-                    if session.isRunning { await session.stop() } else { await session.start() }
++                    if session.isRunning { command = ""; await session.stop() } else { await session.start() }
                  }
              } label: {
 -                Label(session.isRunning ? "Stop" : "Talk", systemImage: session.isRunning ? "stop.fill" : "waveform")
@@ -34,8 +90,30 @@ index 8e8e17f..0e887f5 100644
              .buttonStyle(.borderedProminent)
              .tint(session.isRunning ? .red : .blue)
              .accessibilityIdentifier("talk-button")
+diff --git a/App/SecretStore.swift b/App/SecretStore.swift
+index 72b0c92..8609843 100644
+--- a/App/SecretStore.swift
++++ b/App/SecretStore.swift
+@@ -5,7 +5,7 @@ import Security
+ /// disk in the clear, logged, or compiled into the app.
+ enum SecretStore {
+     enum Name: String, CaseIterable {
+-        case openrouter, cerebras, gmi, soniox
++        case openai, openrouter, cerebras, gmi, soniox
+         /// The JSON-encoded pairing with the on-phone runner.
+         case runner
+     }
+@@ -31,7 +31,7 @@ enum SecretStore {
+         var item = base(name)
+         item[kSecValueData as String] = data
+         // The session keeps running with the phone locked in a pocket.
+-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
++        item[kSecAttrAccessible as String] = name == .openai ? kSecAttrAccessibleWhenUnlockedThisDeviceOnly : kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+         return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+     }
+ 
 diff --git a/App/SessionController.swift b/App/SessionController.swift
-index df8e1b9..681951d 100644
+index df8e1b9..0bcf48d 100644
 --- a/App/SessionController.swift
 +++ b/App/SessionController.swift
 @@ -19,7 +19,7 @@ final class SessionController: ObservableObject {
@@ -43,7 +121,7 @@ index df8e1b9..681951d 100644
              switch self {
              case .microphoneDenied: "Microphone access was denied."
 -            case .noModelKey: "No model API key is stored on this iPhone."
-+            case .noModelKey: "Save your OpenRouter key or select On iPhone for keyless use."
++            case .noModelKey: "Save the selected provider's key first, or choose On iPhone."
              }
          }
      }
@@ -77,11 +155,11 @@ index df8e1b9..681951d 100644
              let phone = try await connectRunner()
              self.phone = phone
 -            let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model)
-+            let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model, config: .init(startsWhileSpeaking: false))
++            let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model, config: .init(maxModelCalls: model.name == "GPT-6 Luna" ? 8 : 12, confirmationSeconds: 5, startsWhileSpeaking: false))
              self.loop = loop
              modelName = model.name
              ignoresSpeech = !listening
-@@ -141,27 +143,10 @@ final class SessionController: ObservableObject {
+@@ -141,27 +143,19 @@ final class SessionController: ObservableObject {
  
      // MARK: - Parts
  
@@ -105,14 +183,22 @@ index df8e1b9..681951d 100644
 -        case let (primary?, secondary?): return FallbackActionModel(primary: primary, secondary: secondary)
 -        case let (model?, nil), let (nil, model?): return model
 -        case (nil, nil): throw Failure.noModelKey
--        }
-+        guard UserDefaults.standard.bool(forKey: FreeMode.setting) else { return DevicePlanner() }
++        let mode = UserDefaults.standard.string(forKey: "commandProvider")
++        if mode == "luna" {
++            guard let key = SecretStore.get(.openai), !key.isEmpty else { throw Failure.noModelKey }
++            return ChatCompletionsActionModel(.init(
++                endpoint: URL(string: "https://api.openai.com/v1/chat/completions")!,
++                apiKey: key, model: "gpt-6-luna", name: "GPT-6 Luna",
++                extraBody: ["reasoning_effort": "low", "max_completion_tokens": 1800, "store": false],
++                timeout: 45, sendsScreenshot: true, coordinates: .normalized1000))
+         }
++        guard mode == "router" else { return DevicePlanner() }
 +        guard let key = SecretStore.get(.openrouter), !key.isEmpty else { throw Failure.noModelKey }
 +        return FreeMode.model(key: key)
      }
  
      /// Uses the stored pairing with the on-phone runner, or asks the user to approve a new one.
-@@ -186,28 +171,15 @@ final class SessionController: ObservableObject {
+@@ -186,28 +180,15 @@ final class SessionController: ObservableObject {
      }
  
      private func startListening() async throws {
@@ -149,7 +235,16 @@ index df8e1b9..681951d 100644
      }
  
      private func follow(_ loop: AgentLoop) {
-@@ -285,6 +257,7 @@ final class SessionController: ObservableObject {
+@@ -245,7 +226,7 @@ final class SessionController: ObservableObject {
+         }
+     }
+ 
+-    /// Sends text through the loop as if it had been spoken. For tests.
++    /// Submit a typed instruction through the same command loop as speech.
+     func inject(utterance text: String) async {
+         guard let loop, !text.isEmpty else { return }
+         utterances.append(text)
+@@ -285,6 +266,7 @@ final class SessionController: ObservableObject {
  
      private func apply(_ status: AgentStatus) {
          let phase = Phase(rawValue: status.phase.rawValue) ?? .listening

@@ -1,58 +1,68 @@
 import SwiftUI
 
 struct IntelligencePanel: View {
-    @AppStorage(FreeMode.setting) private var cloud = false
+    @AppStorage("commandProvider") private var mode = "local"
     @State private var key = ""
-    @State private var saved = SecretStore.get(.openrouter) != nil
+    @State private var saved = false
     @State private var error = ""
+    private var luna: Bool { mode == "luna" }
+    private var provider: String { luna ? "OpenAI" : "OpenRouter" }
+    private var slot: SecretStore.Name { luna ? .openai : .openrouter }
+
+    private func refresh() {
+        key = ""
+        error = ""
+        saved = mode != "local" && SecretStore.get(slot) != nil
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Picker("Intelligence", selection: $cloud) {
-                Text("On iPhone").tag(false)
-                Text("Free Vision").tag(true)
+        VStack(alignment: .leading, spacing: 14) {
+            Picker("Intelligence", selection: $mode) {
+                Text("On iPhone").tag("local")
+                Text("GPT-6 Luna").tag("luna")
+                Text("Free Vision").tag("router")
             }.pickerStyle(.segmented)
-            if cloud {
-                Label("Gemma 4 31B · Nemotron backup", systemImage: "eye")
-                    .font(.headline)
-                Text("Sends screenshots, visible text, commands and task history to OpenRouter and its providers. Avoid private screens. Free models only, subject to rate limits.")
+            if mode == "local" {
+                Label(DevicePlanner.ready ? "Apple Intelligence" : "Basic commands", systemImage: "iphone").font(.headline)
+                Text(DevicePlanner.ready ? "Uses visible labels and recent steps on this phone." : "Turn on Apple Intelligence for multi-step tasks.")
+            } else {
+                Label(luna ? "OpenAI · GPT-6 Luna" : "OpenRouter · Gemma 4 31B", systemImage: luna ? "moon.stars.fill" : "eye").font(.headline)
+                Text(luna ? "Uses your OpenAI API balance. Up to 8 requests per task. No provider fallback." : "Free models only, subject to usage limits. Nemotron backup.")
+                Text("Screenshots, visible text, commands and recent actions go to " + (luna ? "OpenAI." : "OpenRouter and its providers.") + " Stop before opening sensitive screens.")
                 if saved {
-                    Button("Remove OpenRouter key", role: .destructive) {
-                        SecretStore.remove(.openrouter)
-                        saved = SecretStore.get(.openrouter) != nil
-                        cloud = false
+                    Label("Key saved on this iPhone", systemImage: "lock.fill").foregroundStyle(.green)
+                    Button("Remove " + provider + " key", role: .destructive) {
+                        SecretStore.remove(slot)
+                        refresh()
+                        if saved { error = "Key could not be removed." }
                     }
                 } else {
-                    Link("Create an OpenRouter key", destination: URL(string: "https://openrouter.ai/settings/keys")!)
-                    SecureField("Paste key on this iPhone", text: $key)
+                    Link("Create " + provider + " key", destination: URL(string: luna ? "https://platform.openai.com/api-keys" : "https://openrouter.ai/settings/keys")!)
+                    SecureField(provider + " API key", text: $key)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.roundedBorder).privacySensitive()
                     Button("Save to Keychain") {
                         let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard value.hasPrefix("sk-or-"), value.count > 16 else {
-                            error = "Check your OpenRouter key."
+                        guard value.hasPrefix("sk-"), value.hasPrefix("sk-or-") != luna, value.count > 16, !value.contains(where: { $0.isWhitespace }) else {
+                            error = "Check your " + provider + " API key."
                             return
                         }
-                        saved = SecretStore.set(value, for: .openrouter)
-                        error = saved ? "" : "Keychain could not save the key."
+                        saved = SecretStore.set(value, for: slot)
+                        error = saved ? "" : "Keychain could not save this key."
                         key = ""
-                    }
-                    if !error.isEmpty { Text(error).foregroundStyle(.red) }
+                    }.buttonStyle(.borderedProminent)
                 }
-            } else {
-                Label(DevicePlanner.ready ? "Apple Intelligence" : "Basic commands available", systemImage: "iphone")
-                    .font(.headline)
-                Text(DevicePlanner.ready ? "Uses visible control labels and recent steps on this phone. No API key needed." : "For multi-step tasks, enable Apple Intelligence in Settings and let its model download.")
-                Text("Try “Open Calculator” or “Tap a button” using its exact name.")
+                if !error.isEmpty { Text(error).foregroundStyle(.red) }
             }
             Divider()
-            Label("On-device speech · English (US)", systemImage: "mic")
-            Text("Open iCTRL first. On first use, press and hold its pairing notification and choose Allow for Stardive.")
+            Label("English (US) · On-device speech", systemImage: "mic")
+            Text("Start iCTRL first. Tap Talk, then speak or type a command. Try “Open Calculator and multiply 12 by 12.”")
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
-        .padding(16)
+        .padding(14)
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
-        .onChange(of: cloud) { _, _ in key = ""; error = "" }
+        .onAppear { refresh() }
+        .onChange(of: mode) { _, _ in refresh() }
     }
 }
