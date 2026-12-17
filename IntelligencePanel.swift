@@ -71,7 +71,8 @@ private struct OpenAIOptions: View {
                     }
                 }.labelsHidden().pickerStyle(.menu).tint(.secondary)
             }
-
+            Divider()
+            ReasoningMenu(choice: choice).id(model)
         }
         .font(.subheadline.weight(.medium))
         .foregroundStyle(.primary)
@@ -87,15 +88,9 @@ private struct SessionOptions: View {
     @AppStorage("limitCalls") private var limit = true
     @AppStorage("fullAccess") private var full = false
     @State private var warning = false
-    @AppStorage("commandProvider") private var mode = "local"
-    @AppStorage("openAI.model") private var model = GPTChoice.luna.rawValue
 
     var body: some View {
         VStack(spacing: 12) {
-            if mode == "luna" {
-                ReasoningMenu(choice: GPTChoice(rawValue: model) ?? .luna).id(model)
-                Divider()
-            }
             LabeledContent("Dictation") {
                 Picker("Dictation", selection: $dictation) {
                     ForEach(DictationChoice.allCases) { option in
@@ -108,10 +103,18 @@ private struct SessionOptions: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Divider()
-            Picker("Screen reader", selection: $layout) {
-                Text("Screenshot").tag(false)
-                Text("Accessibility").tag(true)
-            }.pickerStyle(.menu).tint(.secondary)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("How Stardive reads the screen").fontWeight(.medium)
+                Picker("Screen reading method", selection: $layout) {
+                    Text("Screenshot").tag(false)
+                    Text("Accessibility").tag(true)
+                }.pickerStyle(.segmented)
+                Text(layout
+                    ? "Uses labels from the app to find controls. Complex screens can time out."
+                    : "Reads visible text from an image. Try Accessibility if it misses a button.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Divider()
             Toggle("Keep awake", isOn: $awake)
             Divider()
@@ -204,25 +207,27 @@ struct IntelligencePanel: View {
         .onAppear { refresh() }
         .onChange(of: mode) { _, _ in refresh() }
 
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Custom Directions").font(.subheadline.weight(.semibold))
-                Spacer()
-                if editing {
-                    Button("Done") { editing = false }.font(.subheadline.weight(.medium)).foregroundStyle(.orange)
-                }
-            }
-            TextField("e.g. Keep answers short and use Maps for directions.", text: $directions, axis: .vertical)
-                .font(.subheadline).lineLimit(2...6).focused($editing)
-                .accessibilityLabel("Custom Directions").privacySensitive()
-                .padding(12).background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
-            if editing {
-                Text("Saved on this iPhone and included with each task.").font(.caption).foregroundStyle(.secondary)
-            }
-        }.panel()
-
         DisclosureGroup(isExpanded: $expanded) {
-            SessionOptions().font(.subheadline).padding(.top, 14)
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Custom Directions").font(.subheadline.weight(.semibold))
+                        Spacer()
+                        if editing {
+                            Button("Done") { editing = false }.font(.subheadline.weight(.medium)).foregroundStyle(.orange)
+                        }
+                    }
+                    TextField("e.g. Keep answers short and use Maps for directions.", text: $directions, axis: .vertical)
+                        .font(.subheadline).lineLimit(2...6).focused($editing)
+                        .accessibilityLabel("Custom Directions").privacySensitive()
+                        .padding(12).background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+                    if editing {
+                        Text("Saved on this iPhone and included with each task.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Divider()
+                SessionOptions().font(.subheadline)
+            }.padding(.top, 14)
         } label: {
             Label("Additional Options", systemImage: "slider.horizontal.3").font(.subheadline.weight(.semibold))
         }.tint(.secondary).panel()
