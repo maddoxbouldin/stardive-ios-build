@@ -92,7 +92,7 @@ struct DevicePlanner: ActionModel {
                 if let n = Int(value), elements.contains(where: { $0.index == n }) { return [.tap(element: n)] }
                 let exact = elements.filter { !$0.label.isEmpty && $0.label.caseInsensitiveCompare(value) == .orderedSame }
                 if exact.count == 1 { return [.tap(element: exact[0].index)] }
-            case .type where request.observation.keyboardVisible && !value.isEmpty: return [.type(text: step.value)]
+            case .type where (request.observation.keyboardVisible || (request.observation.visualOnly && request.history.last.map { if case .tap = $0.action { return true }; return false } == true)) && !value.isEmpty: return [.type(text: step.value)]
             case .launch where !value.isEmpty && value.count < 80: return [.open(app: value)]
             case .swipe:
                 if let dir = SwipeDirection(rawValue: value.lowercased()) { return [.swipe(dir)] }

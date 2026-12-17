@@ -82,6 +82,7 @@ private struct OpenAIOptions: View {
 private struct SessionOptions: View {
     @AppStorage("dictationID") private var dictation = "apple"
     @AppStorage("planningCalls") private var calls = 24
+    @AppStorage("layoutReader") private var layout = false
     @AppStorage("stayAwake") private var awake = true
     @AppStorage("limitCalls") private var limit = true
     @AppStorage("fullAccess") private var full = false
@@ -106,6 +107,11 @@ private struct SessionOptions: View {
                 Text("Audio sent to OpenAI · API rates apply").font(.caption).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            Divider()
+            Picker("Screen reader", selection: $layout) {
+                Text("Screenshot").tag(false)
+                Text("Accessibility").tag(true)
+            }.pickerStyle(.menu).tint(.secondary)
             Divider()
             Toggle("Keep awake", isOn: $awake)
             Divider()

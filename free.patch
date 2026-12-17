@@ -1,5 +1,5 @@
 diff --git a/App/ContentView.swift b/App/ContentView.swift
-index 8e8e17f..1095f50 100644
+index 8e8e17f..465a0cb 100644
 --- a/App/ContentView.swift
 +++ b/App/ContentView.swift
 @@ -3,78 +3,144 @@ import SwiftUI
@@ -198,7 +198,7 @@ index 8e8e17f..1095f50 100644
              }
 -        }
 +            if text.contains("page_source") || text.contains("-32000") {
-+                Text("iCTRL is busy reading the screen. Stop Talk and reopen iCTRL if it stays stuck. Check what already ran before repeating the command.").font(.callout)
++                Text("iCTRL is busy reading the screen. Choose Screenshot in Additional Options. Check what ran before trying again.").font(.callout)
 +            }
 +            Text(text).font(.callout).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
 +        }.panel()
@@ -257,7 +257,7 @@ index 72b0c92..8609843 100644
      }
  
 diff --git a/App/SessionController.swift b/App/SessionController.swift
-index df8e1b9..370054b 100644
+index df8e1b9..6bb0154 100644
 --- a/App/SessionController.swift
 +++ b/App/SessionController.swift
 @@ -2,6 +2,7 @@ import ActionModels
@@ -327,9 +327,11 @@ index df8e1b9..370054b 100644
          lastTask = nil
          log.add("session started")
          phase = .thinking
-@@ -83,7 +100,12 @@ final class SessionController: ObservableObject {
+@@ -82,8 +99,14 @@ final class SessionController: ObservableObject {
+             guard await AVAudioApplication.requestRecordPermission() else { throw Failure.microphoneDenied }
              let model = try makeModel()
              let phone = try await connectRunner()
++            await phone.setVisualReader(!UserDefaults.standard.bool(forKey: "layoutReader"))
              self.phone = phone
 -            let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model)
 +            let limit = min(100, max(1, UserDefaults.standard.object(forKey: "planningCalls") as? Int ?? 24))
@@ -341,7 +343,7 @@ index df8e1b9..370054b 100644
              self.loop = loop
              modelName = model.name
              ignoresSpeech = !listening
-@@ -102,6 +124,10 @@ final class SessionController: ObservableObject {
+@@ -102,6 +125,10 @@ final class SessionController: ObservableObject {
              return
          }
  
@@ -352,7 +354,7 @@ index df8e1b9..370054b 100644
          isRunning = true
          startedAt = .now
          if !island.lastError.isEmpty { problem = island.lastError }
-@@ -123,6 +149,18 @@ final class SessionController: ObservableObject {
+@@ -123,6 +150,18 @@ final class SessionController: ObservableObject {
      }
  
      private func teardown() async {
@@ -371,7 +373,7 @@ index df8e1b9..370054b 100644
          meter?.invalidate()
          meter = nil
          work.forEach { $0.cancel() }
-@@ -141,27 +179,22 @@ final class SessionController: ObservableObject {
+@@ -141,27 +180,22 @@ final class SessionController: ObservableObject {
  
      // MARK: - Parts
  
@@ -413,7 +415,7 @@ index df8e1b9..370054b 100644
      }
  
      /// Uses the stored pairing with the on-phone runner, or asks the user to approve a new one.
-@@ -185,29 +218,106 @@ final class SessionController: ObservableObject {
+@@ -185,29 +219,106 @@ final class SessionController: ObservableObject {
          return client
      }
  
@@ -537,7 +539,7 @@ index df8e1b9..370054b 100644
      }
  
      private func follow(_ loop: AgentLoop) {
-@@ -233,9 +343,15 @@ final class SessionController: ObservableObject {
+@@ -233,9 +344,15 @@ final class SessionController: ObservableObject {
          guard let loop else { return }
          switch event {
          case .partial(let text):
@@ -554,7 +556,7 @@ index df8e1b9..370054b 100644
              utterances.append(text)
              log.add("heard: \(text)")
              Task { await loop.handle(utterance: text) }
-@@ -245,10 +361,15 @@ final class SessionController: ObservableObject {
+@@ -245,10 +362,15 @@ final class SessionController: ObservableObject {
          }
      }
  
@@ -571,7 +573,7 @@ index df8e1b9..370054b 100644
          log.add("injected: \(text)")
          await loop.handle(utterance: text)
      }
-@@ -285,15 +406,16 @@ final class SessionController: ObservableObject {
+@@ -285,15 +407,16 @@ final class SessionController: ObservableObject {
  
      private func apply(_ status: AgentStatus) {
          let phase = Phase(rawValue: status.phase.rawValue) ?? .listening
@@ -590,7 +592,7 @@ index df8e1b9..370054b 100644
      }
  
      private func describe(_ error: Error) -> String {
-@@ -319,7 +441,7 @@ final class SessionController: ObservableObject {
+@@ -319,7 +442,7 @@ final class SessionController: ObservableObject {
              "audio_buffers": audio.buffers,
              "audio_level": audio.level,
              "model": modelName,
@@ -631,7 +633,7 @@ index 57b4e3a..05ebfae 100644
          lock.lock()
          self.request = request
 diff --git a/Core/ActionModels/Sources/ActionModels/ActionPrompt.swift b/Core/ActionModels/Sources/ActionModels/ActionPrompt.swift
-index 94aebf1..9002f19 100644
+index 94aebf1..b4b9513 100644
 --- a/Core/ActionModels/Sources/ActionModels/ActionPrompt.swift
 +++ b/Core/ActionModels/Sources/ActionModels/ActionPrompt.swift
 @@ -34,6 +34,8 @@ public enum ActionPrompt {
@@ -660,6 +662,14 @@ index 94aebf1..9002f19 100644
          if request.history.isEmpty {
              text += "Steps already taken: none\n"
          } else {
+@@ -81,6 +84,7 @@ public enum ActionPrompt {
+         case .normalized1000: text += "Screen: positions 0-1000 across and down"
+         }
+         if !observation.appBundleID.isEmpty { text += ", app \(observation.appBundleID)" }
++        if observation.visualOnly { text += ". Labels are OCR estimates. Verify controls and keyboard visually. Use tap_xy for icons." }
+         if observation.keyboardVisible { text += ", keyboard up" }
+         text += observation.elements.isEmpty ? "\nElements: none" : "\nElements:"
+         for element in observation.elements {
 diff --git a/Core/AgentLoop/Sources/AgentLoop/AgentLoop.swift b/Core/AgentLoop/Sources/AgentLoop/AgentLoop.swift
 index e86556b..f85989c 100644
 --- a/Core/AgentLoop/Sources/AgentLoop/AgentLoop.swift
@@ -689,6 +699,26 @@ index fc9eca6..c023ada 100644
      /// Model calls one task may make before it is stopped with an error. A task always makes
      /// its first call.
      public var maxModelCalls: Int
+diff --git a/Core/AgentLoop/Sources/AgentLoop/RiskGate.swift b/Core/AgentLoop/Sources/AgentLoop/RiskGate.swift
+index 1ffdef5..da68eff 100644
+--- a/Core/AgentLoop/Sources/AgentLoop/RiskGate.swift
++++ b/Core/AgentLoop/Sources/AgentLoop/RiskGate.swift
+@@ -27,6 +27,7 @@ enum RiskGate {
+     static func risk(of action: Action, in observation: Observation) -> String? {
+         switch action {
+         case .tap, .tapPoint:
++            if observation.visualOnly && observation.target(of: action) == nil { return "Tap an unidentified control" }
+             guard let target = observation.target(of: action), !isNeverRisky(target),
+                   let point = observation.point(of: action),
+                   let risky = observation.elements(atX: point.x, y: point.y).first(where: { element in
+@@ -36,6 +37,7 @@ enum RiskGate {
+             else { return nil }
+             return "Tap \(risky.label.isEmpty ? risky.identifier : risky.label)"
+         case .enter:
++            if observation.visualOnly { return "Press Return" }
+             return commitsOnReturn(observation) ? "Send with the Return key" : nil
+         default:
+             return nil
 diff --git a/Core/AgentLoop/Sources/AgentLoop/StatusText.swift b/Core/AgentLoop/Sources/AgentLoop/StatusText.swift
 index 7537507..663af2f 100644
 --- a/Core/AgentLoop/Sources/AgentLoop/StatusText.swift
@@ -747,10 +777,14 @@ index ceab106..e4dd7e9 100644
      }
  
 diff --git a/Core/RunnerClient/Sources/RunnerClient/RunnerClient+PhoneControl.swift b/Core/RunnerClient/Sources/RunnerClient/RunnerClient+PhoneControl.swift
-index eadefe4..212f3e8 100644
+index eadefe4..9beeefb 100644
 --- a/Core/RunnerClient/Sources/RunnerClient/RunnerClient+PhoneControl.swift
 +++ b/Core/RunnerClient/Sources/RunnerClient/RunnerClient+PhoneControl.swift
-@@ -3,17 +3,18 @@ import StardiveProtocol
+@@ -1,19 +1,32 @@
+ import Foundation
++import Vision
++import ImageIO
+ import StardiveProtocol
  
  extension RunnerClient: PhoneControl {
      /// Reads the screen: the visible element tree (`page_source{visible_only: true}`) and, when
@@ -763,6 +797,16 @@ index eadefe4..212f3e8 100644
 -        async let page = call("page_source", ["visible_only": true])
 -        let jpeg = includeImage ? try await screenshot() : nil
 -        let tree = try await page
++        if visualReader {
++            let size = try await screen(root: nil)
++            guard includeImage else {
++                return Observation(jpeg: nil, width: size.width, height: size.height, elements: [], capturedAt: sentAt)
++            }
++            try Task.checkCancellation()
++            let data = try await screenshot()
++            try Task.checkCancellation()
++            return try Self.readImage(data, size: size, sentAt: sentAt)
++        }
 +        // iCTRL has one UI queue. A queued screenshot expires before a slow tree read.
 +        let tree = try await call("page_source", ["visible_only": true, "max_children": 100])
 +        try Task.checkCancellation()
@@ -773,11 +817,56 @@ index eadefe4..212f3e8 100644
          let nodes = PageSource.parse(source)
          let screen = try await screen(root: nodes.first { $0.kind == "Application" })
          return Observation(
+@@ -73,6 +86,31 @@ extension RunnerClient: PhoneControl {
+         return UInt64(min(seconds, 86_400) * 1_000_000_000)
+     }
+ 
++    private static func readImage(_ data: Data, size: Frame, sentAt: Date) throws -> Observation {
++        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
++              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
++            throw RunnerError.invalidResponse("Could not decode the screen capture.")
++        }
++        let rotated = (image.width > image.height) != (size.width > size.height)
++        let w = rotated ? size.height : size.width
++        let h = rotated ? size.width : size.height
++        let request = VNRecognizeTextRequest()
++        request.recognitionLevel = .accurate
++        request.usesLanguageCorrection = false
++        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
++        var items: [ScreenElement] = []
++        for line in (request.results ?? []).prefix(100) {
++            guard let label = line.topCandidates(1).first?.string else { continue }
++            let rect = line.boundingBox
++            items.append(ScreenElement(index: items.count + 1, kind: "Text", label: label,
++                x: Double(rect.minX) * w, y: (1 - Double(rect.maxY)) * h,
++                width: Double(rect.width) * w, height: Double(rect.height) * h))
++        }
++        var result = Observation(jpeg: data, width: w, height: h, elements: items, capturedAt: sentAt)
++        result.visualOnly = true
++        return result
++    }
++
+     private func screenshot() async throws -> Data {
+         let shot = try await call("screenshot", ["format": "jpeg", "scale": 1, "quality": 0.5])
+         guard let encoded = shot["data"]?.stringValue, let jpeg = Data(base64Encoded: encoded) else {
+diff --git a/Core/RunnerClient/Sources/RunnerClient/RunnerClient.swift b/Core/RunnerClient/Sources/RunnerClient/RunnerClient.swift
+index f233092..de440e8 100644
+--- a/Core/RunnerClient/Sources/RunnerClient/RunnerClient.swift
++++ b/Core/RunnerClient/Sources/RunnerClient/RunnerClient.swift
+@@ -19,6 +19,8 @@ public actor RunnerClient {
+     /// Set once the runner has said it has no `tap_points`: an iCTRL build without Stardive's
+     /// addition (vendor/VENDORED.md). Taps then go through its own, slower `tap`.
+     var lacksTapPoints = false
++    var visualReader = false
++    public func setVisualReader(_ enabled: Bool) { visualReader = enabled }
+ 
+     /// - Parameters:
+     ///   - host: The runner's address. The app reaches the runner on the phone's own loopback; a
 diff --git a/Core/RunnerClient/Tests/RunnerClientTests/FakeRunnerTests.swift b/Core/RunnerClient/Tests/RunnerClientTests/FakeRunnerTests.swift
-index fb5d81f..920dc2b 100644
+index fb5d81f..db8fd58 100644
 --- a/Core/RunnerClient/Tests/RunnerClientTests/FakeRunnerTests.swift
 +++ b/Core/RunnerClient/Tests/RunnerClientTests/FakeRunnerTests.swift
-@@ -173,12 +173,22 @@ final class FakeRunnerTests: XCTestCase {
+@@ -173,12 +173,41 @@ final class FakeRunnerTests: XCTestCase {
          XCTAssertEqual(seen.appBundleID, "com.apple.mobilenotes")
          XCTAssertTrue(seen.keyboardVisible)
          XCTAssertGreaterThanOrEqual(seen.capturedAt, sentAfter)
@@ -789,6 +878,25 @@ index fb5d81f..920dc2b 100644
          ])
      }
  
++    func testVisualReaderSkipsPageSourceEvenOnImageFailure() async throws {
++        let runner = try await FakeRunner { call in
++            switch call.method {
++            case "device_info": .result(["point_width": 402, "point_height": 874])
++            default: .rpcError(code: -32000, message: "busy")
++            }
++        }
++        defer { runner.stop() }
++        let client = runner.client()
++        await client.setVisualReader(true)
++        let size = try await client.observe(includeImage: false)
++        XCTAssertEqual(size.width, 402)
++        do {
++            _ = try await client.observe(includeImage: true)
++            XCTFail("Expected screenshot error")
++        } catch RunnerError.rpc(let code, _) { XCTAssertEqual(code, -32000) }
++        XCTAssertEqual(runner.calls.map { $0.method }, ["device_info", "screenshot"])
++    }
++
 +    func testFailedLayoutDoesNotQueueScreenshot() async throws {
 +        let runner = try await FakeRunner { _ in .rpcError(code: -32000, message: "busy") }
 +        defer { runner.stop() }
@@ -803,10 +911,18 @@ index fb5d81f..920dc2b 100644
          let runner = try await FakeRunner { call in
              switch call.method {
 diff --git a/Core/StardiveProtocol/Sources/StardiveProtocol/Contract.swift b/Core/StardiveProtocol/Sources/StardiveProtocol/Contract.swift
-index f032646..5aca741 100644
+index f032646..b8b0e2e 100644
 --- a/Core/StardiveProtocol/Sources/StardiveProtocol/Contract.swift
 +++ b/Core/StardiveProtocol/Sources/StardiveProtocol/Contract.swift
-@@ -167,6 +167,11 @@ public struct CompletedStep: Sendable, Equatable {
+@@ -51,6 +51,7 @@ public struct Observation: Sendable, Equatable {
+     public var elements: [ScreenElement]
+     /// Bundle identifier of the app in front; empty when unknown.
+     public var appBundleID: String
++    public var visualOnly = false
+     public var keyboardVisible: Bool
+     public var capturedAt: Date
+ 
+@@ -167,6 +168,11 @@ public struct CompletedStep: Sendable, Equatable {
  }
  
  public struct ModelRequest: Sendable {
