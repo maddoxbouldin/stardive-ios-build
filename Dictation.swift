@@ -2,6 +2,7 @@ import Foundation
 
 enum DictationChoice: String, CaseIterable, Identifiable {
     case apple = "apple"
+    case standard = "gpt-transcribe"
     case mini = "gpt-4o-mini-transcribe"
     case full = "gpt-4o-transcribe"
     case whisper = "whisper-1"
@@ -9,6 +10,7 @@ enum DictationChoice: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .apple: "On iPhone (US English)"
+        case .standard: "GPT Transcribe"
         case .mini: "GPT-4o mini Transcribe"
         case .full: "GPT-4o Transcribe"
         case .whisper: "Whisper 1"

@@ -76,9 +76,7 @@ private struct OpenAIOptions: View {
         }
         .font(.subheadline.weight(.medium))
         .foregroundStyle(.primary)
-        .padding(12)
-        .background(.background, in: RoundedRectangle(cornerRadius: 12))
-        Text("Higher reasoning can take longer and cost more. Model access depends on your API project.")
+
     }
 }
 
@@ -100,13 +98,23 @@ private struct SessionOptions: View {
                 Text("Uses the key saved under OpenAI API, even with a different planning model.").font(.caption)
             }
             Divider()
-            Stepper("Max calls per turn · \(calls)", value: $calls, in: 1...100)
             HStack {
-                ForEach([8, 16, 24, 50, 100], id: \.self) { n in
-                    Button(String(n)) { calls = n }.buttonStyle(.bordered).tint(calls == n ? .blue : .secondary)
-                }
+                Text("Max calls per turn").font(.subheadline.weight(.medium))
+                Spacer()
+                Text(String(calls)).monospacedDigit().font(.headline)
+                    .foregroundStyle(.mint).padding(.horizontal, 12).padding(.vertical, 4)
+                    .background(.mint.opacity(0.12), in: Capsule())
             }
-            Text("A new instruction or correction starts a fresh budget. Dictation is separate. Higher limits can cost more.").font(.caption)
+            Slider(value: Binding(get: { Double(calls) }, set: { calls = Int($0.rounded()) }), in: 1...100, step: 1)
+                .accessibilityLabel("Max calls per turn")
+            HStack {
+                Text("1")
+                Spacer()
+                Button("Reset to 24") { calls = 24 }.disabled(calls == 24)
+                Spacer()
+                Text("100")
+            }.font(.caption.monospacedDigit())
+            Text("Each correction resets the limit. More calls can increase cost.").font(.caption).foregroundStyle(.secondary)
             Divider()
             Toggle("Keep awake during Talk", isOn: $awake)
             Text("Applies while Stardive is on screen. Other apps use iPhone Auto-Lock.").font(.caption)
@@ -131,6 +139,7 @@ struct IntelligencePanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            Label("Intelligence", systemImage: "sparkles").font(.headline)
             Picker("Intelligence", selection: $mode) {
                 Text("On iPhone").tag("local")
                 Text("OpenAI API").tag("luna")
@@ -141,15 +150,16 @@ struct IntelligencePanel: View {
                 Text(DevicePlanner.ready ? "Uses visible labels and recent steps on this phone." : "Turn on Apple Intelligence for multi-step tasks.")
             } else {
                 if luna { OpenAIOptions() } else { Label("OpenRouter \u{00b7} Gemma 4 31B", systemImage: "eye").font(.headline) }
-                Text(luna ? "Uses your OpenAI API balance. No provider fallback." : "Free models only, subject to usage limits. Nemotron backup.")
-                Text("Screenshots, visible text, commands and recent actions go to " + (luna ? "OpenAI." : "OpenRouter and its providers.") + " Stop before opening sensitive screens.")
+                Text(luna ? "Billed to your API account. Higher reasoning can cost more." : "Free models only · Nemotron backup").font(.caption).foregroundStyle(.secondary)
+                Text("Screenshots and task history go to " + (luna ? "OpenAI." : "OpenRouter and its providers.")).font(.caption).foregroundStyle(.secondary)
                 if saved {
-                    Label("Key saved on this iPhone", systemImage: "lock.fill").foregroundStyle(.green)
+                    DisclosureGroup {
                     Button("Remove " + provider + " key", role: .destructive) {
                         SecretStore.remove(slot)
                         refresh()
                         if saved { error = "Key could not be removed." }
                     }
+                    } label: { Label("Key saved on this iPhone", systemImage: "lock.fill").font(.caption.weight(.medium)).foregroundStyle(.mint) }
                 } else {
                     Link("Create " + provider + " key", destination: URL(string: luna ? "https://platform.openai.com/api-keys" : "https://openrouter.ai/settings/keys")!)
                     SecureField(provider + " API key", text: $key)
@@ -168,15 +178,15 @@ struct IntelligencePanel: View {
                 }
                 if !error.isEmpty { Text(error).foregroundStyle(.red) }
             }
-            Divider()
-            SessionOptions()
-            Text("Start iCTRL first. Tap Talk, then speak or type a command. Try “Open Calculator and multiply 12 by 12.”")
         }
-        .font(.footnote)
-        .foregroundStyle(.secondary)
-        .padding(14)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .font(.subheadline)
+        .diveCard()
         .onAppear { refresh() }
         .onChange(of: mode) { _, _ in refresh() }
+
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Voice & controls", systemImage: "waveform").font(.headline)
+            SessionOptions().font(.subheadline)
+        }.diveCard()
     }
 }

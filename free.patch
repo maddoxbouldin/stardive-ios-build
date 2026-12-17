@@ -1,15 +1,28 @@
 diff --git a/App/ContentView.swift b/App/ContentView.swift
-index 8e8e17f..df47d4a 100644
+index 8e8e17f..4861776 100644
 --- a/App/ContentView.swift
 +++ b/App/ContentView.swift
-@@ -3,16 +3,36 @@ import SwiftUI
+@@ -3,78 +3,143 @@ import SwiftUI
  struct ContentView: View {
      @EnvironmentObject private var session: SessionController
  
+-    var body: some View {
+-        VStack(spacing: 24) {
+-            VStack(spacing: 6) {
+-                Text("Stardive")
+-                    .font(.largeTitle.weight(.bold))
+-                Text(session.isRunning ? session.label : "Tap Talk, then leave the app and speak.")
+-                    .font(.subheadline)
+-                    .foregroundStyle(.secondary)
+-            }
+-            .padding(.top, 40)
 +    @AppStorage("commandProvider") private var mode = "local"
 +    @State private var command = ""
 +    @FocusState private var typing: Bool
-+
+ 
+-            LevelBar(level: session.isRunning ? session.level : 0)
+-                .frame(height: 6)
+-                .padding(.horizontal, 48)
 +    private func submit() {
 +        let instruction = command.trimmingCharacters(in: .whitespacesAndNewlines)
 +        guard !instruction.isEmpty, session.isRunning else { return }
@@ -17,86 +30,175 @@ index 8e8e17f..df47d4a 100644
 +        command = ""
 +        Task { await session.inject(utterance: instruction) }
 +    }
+ 
++    private var running: Bool { session.isRunning }
 +
-     var body: some View {
--        VStack(spacing: 24) {
-+        VStack(spacing: 14) {
-             VStack(spacing: 6) {
-                 Text("Stardive")
-                     .font(.largeTitle.weight(.bold))
--                Text(session.isRunning ? session.label : "Tap Talk, then leave the app and speak.")
-+                if session.isRunning && mode == "luna" {
-+                    Text(GPTChoice.selected.title + " \u{00b7} " + GPTChoice.display(GPTChoice.selected.effort))
-+                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-+                }
-+                if session.isRunning {
-+                    Text(session.transcribing ? "Transcribing..." : DictationChoice.selected.title)
-+                        .font(.caption).foregroundStyle(.secondary)
-+                }
-+                Text(session.isRunning ? session.label : "Choose a model to control your iPhone.")
-                     .font(.subheadline)
-                     .foregroundStyle(.secondary)
-             }
--            .padding(.top, 40)
-+            .padding(.top, 18)
- 
-             LevelBar(level: session.isRunning ? session.level : 0)
-                 .frame(height: 6)
-@@ -20,13 +40,15 @@ struct ContentView: View {
- 
++    var body: some View {
++        ZStack {
++            Color(red: 0.04, green: 0.055, blue: 0.09).ignoresSafeArea()
++            RadialGradient(colors: [.indigo.opacity(0.34), .clear], center: .topTrailing,
++                           startRadius: 0, endRadius: 420).ignoresSafeArea()
              ScrollView {
-                 VStack(alignment: .leading, spacing: 10) {
+-                VStack(alignment: .leading, spacing: 10) {
 -                    ForEach(Array(session.utterances.enumerated()), id: \.offset) { _, text in
-+                    if !session.isRunning { IntelligencePanel().disabled(session.isStarting) }
-+                    if !session.latestResult.isEmpty { Text(session.latestResult).font(.headline).textSelection(.enabled).padding(12).frame(maxWidth: .infinity, alignment: .leading).background(.blue.opacity(0.15), in: RoundedRectangle(cornerRadius: 12)) }
-+                    ForEach(Array(session.utterances.enumerated().reversed()), id: \.offset) { _, text in
-                         Text(text)
-                             .frame(maxWidth: .infinity, alignment: .leading)
-                             .padding(12)
-                             .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+-                        Text(text)
+-                            .frame(maxWidth: .infinity, alignment: .leading)
+-                            .padding(12)
+-                            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
++                VStack(alignment: .leading, spacing: 16) {
++                    HStack(spacing: 12) {
++                        Image(systemName: "sparkle.magnifyingglass")
++                            .font(.title2.bold()).foregroundStyle(.black)
++                            .frame(width: 42, height: 42)
++                            .background(LinearGradient(colors: [.mint, .cyan], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 14))
++                        Text("Stardive").font(.system(.title, design: .rounded, weight: .bold))
++                        Spacer()
++                        if running {
++                            Label("Live", systemImage: "circle.fill").font(.caption.bold())
++                                .foregroundStyle(.mint).padding(9).background(.mint.opacity(0.1), in: Capsule())
++                        }
++                    }.padding(.vertical, 6)
++                    if !session.problem.isEmpty { Notice(text: session.problem, issue: true) }
++                    if running { live }
++                    if !session.latestResult.isEmpty {
++                        Notice(text: session.latestResult, issue: session.latestResult.contains("Error - ") || session.latestResult.hasPrefix("Step Limit"))
                      }
 -                    if session.isRunning, !session.heard.isEmpty, session.heard != session.utterances.last {
-+                    if session.isRunning, !session.heard.isEmpty, session.heard != session.utterances.last, !session.latestResult.hasSuffix(session.heard) {
-                         Text(session.heard)
-                             .foregroundStyle(.secondary)
-                             .frame(maxWidth: .infinity, alignment: .leading)
-@@ -36,6 +58,18 @@ struct ContentView: View {
-                 .padding(.horizontal, 20)
-             }
- 
-+            if session.isRunning {
-+                HStack {
-+                    TextField("Send a command or correction", text: $command)
-+                        .focused($typing).submitLabel(.send).onSubmit { submit() }
-+                        .textFieldStyle(.roundedBorder)
-+                    Button { submit() } label: {
-+                        Image(systemName: "arrow.up.circle.fill").font(.title)
-+                    }.disabled(command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-+                     .accessibilityLabel("Send and steer")
-+                }.padding(.horizontal, 20)
-+            }
+-                        Text(session.heard)
+-                            .foregroundStyle(.secondary)
+-                            .frame(maxWidth: .infinity, alignment: .leading)
+-                            .padding(12)
++                    if running { history }
++                    else {
++                        IntelligencePanel().disabled(session.isStarting)
++                        Label("Start iCTRL first. Then tap Talk to speak or type.", systemImage: "info.circle")
++                            .font(.footnote).foregroundStyle(.secondary)
+                     }
++                }.padding(.horizontal, 18).padding(.vertical, 12)
++            }.scrollDismissesKeyboard(.interactively)
++        }
++        .safeAreaInset(edge: .bottom, spacing: 0) { dock }
++        .preferredColorScheme(.dark).tint(.mint)
++    }
 +
-             if !session.problem.isEmpty {
-                 Text(session.problem)
-                     .font(.footnote)
-@@ -46,14 +80,15 @@ struct ContentView: View {
++    private var live: some View {
++        VStack(alignment: .leading, spacing: 14) {
++            Text(session.transcribing ? "Transcribing…" : session.label)
++                .font(.system(.title2, design: .rounded, weight: .semibold))
++            HStack(spacing: 4) {
++                ForEach(0..<31, id: \.self) { i in
++                    Capsule().fill(i % 3 == 0 ? Color.cyan : Color.mint)
++                        .frame(maxWidth: .infinity)
++                        .frame(height: 4 + CGFloat(session.level) * CGFloat(10 + (i * 19) % 36))
+                 }
+-                .padding(.horizontal, 20)
++            }.frame(height: 50).animation(.easeOut(duration: 0.12), value: session.level)
++            if !session.heard.isEmpty && !session.latestResult.hasSuffix(session.heard) {
++                Text(session.heard).font(.body).textSelection(.enabled)
+             }
++            Divider()
++            Label(mode == "luna" ? GPTChoice.selected.title + " · " + GPTChoice.display(GPTChoice.selected.effort) : (mode == "router" ? "Free Vision" : "On iPhone"), systemImage: "sparkles")
++            Label(DictationChoice.selected.title, systemImage: "mic")
++        }.font(.subheadline).diveCard()
++    }
  
+-            if !session.problem.isEmpty {
+-                Text(session.problem)
+-                    .font(.footnote)
+-                    .foregroundStyle(.red)
+-                    .multilineTextAlignment(.center)
+-                    .padding(.horizontal, 24)
++    @ViewBuilder private var history: some View {
++        if session.utterances.isEmpty {
++            Text("Try “Open Calculator and multiply 12 by 12.”").font(.callout).foregroundStyle(.secondary)
++        } else {
++            Text("Your instructions").font(.headline)
++            ForEach(Array(session.utterances.enumerated().reversed()), id: \.offset) { _, text in
++                Text(text).textSelection(.enabled).padding(14)
++                    .background(.indigo.opacity(0.26), in: RoundedRectangle(cornerRadius: 18))
++                    .frame(maxWidth: .infinity, alignment: .trailing)
+             }
++        }
++    }
+ 
++    private var dock: some View {
++        VStack(spacing: 12) {
++            if running {
++                HStack {
++                    TextField("Command or correction", text: $command, axis: .vertical)
++                        .lineLimit(1...4).focused($typing)
++                    Button { submit() } label: {
++                        Image(systemName: "arrow.up.circle.fill").font(.largeTitle)
++                    }.disabled(command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
++                        .accessibilityLabel("Send and steer")
++                }.padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 8)
++                    .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 20))
++            }
              Button {
++                typing = false
                  Task {
 -                    if session.isRunning { await session.stop() } else { await session.start() }
-+                    if session.isRunning { command = ""; await session.stop() } else { await session.start() }
++                    if running { command = ""; await session.stop() }
++                    else { await session.start() }
                  }
              } label: {
 -                Label(session.isRunning ? "Stop" : "Talk", systemImage: session.isRunning ? "stop.fill" : "waveform")
-+                Label(session.isRunning ? "Stop" : (session.isStarting ? "Connecting…" : (mode == "luna" ? "Talk · OpenAI API" : "Talk")), systemImage: session.isRunning ? "stop.fill" : "waveform")
-                     .font(.title3.weight(.semibold))
-                     .frame(maxWidth: .infinity)
-                     .padding(.vertical, 16)
+-                    .font(.title3.weight(.semibold))
+-                    .frame(maxWidth: .infinity)
+-                    .padding(.vertical, 16)
+-            }
+-            .buttonStyle(.borderedProminent)
+-            .tint(session.isRunning ? .red : .blue)
+-            .accessibilityIdentifier("talk-button")
+-            .padding(.horizontal, 24)
+-            .padding(.bottom, 24)
+-        }
++                Label(running ? "Stop session" : (session.isStarting ? "Connecting…" : (mode == "luna" ? "Talk · OpenAI API" : "Talk")), systemImage: running ? "stop.fill" : "waveform")
++                    .font(.headline).foregroundStyle(running ? Color.white : Color.black)
++                    .frame(maxWidth: .infinity).frame(height: 54)
++                    .background(running ? Color.red.opacity(0.8) : Color.mint, in: RoundedRectangle(cornerRadius: 18))
++            }.disabled(session.isStarting).accessibilityIdentifier("talk-button")
++        }.padding(.horizontal, 18).padding(.vertical, 12).background(.ultraThinMaterial)
+     }
+ }
+ 
+-private struct LevelBar: View {
+-    let level: Float
++extension View {
++    func diveCard() -> some View {
++        padding(18).frame(maxWidth: .infinity, alignment: .leading)
++            .background(Color(red: 0.093, green: 0.115, blue: 0.165), in: RoundedRectangle(cornerRadius: 22))
++            .overlay(RoundedRectangle(cornerRadius: 22).stroke(.white.opacity(0.08)))
++    }
++}
+ 
++private struct Notice: View {
++    let text: String
++    let issue: Bool
+     var body: some View {
+-        GeometryReader { proxy in
+-            ZStack(alignment: .leading) {
+-                Capsule().fill(.white.opacity(0.12))
+-                Capsule()
+-                    .fill(.cyan)
+-                    .frame(width: max(6, proxy.size.width * CGFloat(level)))
+-                    .animation(.linear(duration: 0.1), value: level)
++        VStack(alignment: .leading, spacing: 12) {
++            HStack {
++                Label(issue ? "Needs attention" : "Latest result", systemImage: issue ? "exclamationmark.triangle" : "checkmark.circle")
++                    .foregroundStyle(issue ? Color.orange : Color.mint).font(.headline)
++                Spacer()
++                Button { UIPasteboard.general.string = text } label: { Image(systemName: "doc.on.doc") }
++                    .accessibilityLabel("Copy details")
              }
-+            .disabled(session.isStarting)
-             .buttonStyle(.borderedProminent)
-             .tint(session.isRunning ? .red : .blue)
-             .accessibilityIdentifier("talk-button")
+-        }
++            if text.contains("page_source") || text.contains("-32000") {
++                Text("iCTRL is busy reading the screen. Stop Talk and reopen iCTRL if it stays stuck. Check what already ran before repeating the command.").font(.callout)
++            }
++            Text(text).font(.callout).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
++        }.diveCard()
+     }
+ }
 diff --git a/App/SecretStore.swift b/App/SecretStore.swift
 index 72b0c92..8609843 100644
 --- a/App/SecretStore.swift
@@ -120,7 +222,7 @@ index 72b0c92..8609843 100644
      }
  
 diff --git a/App/SessionController.swift b/App/SessionController.swift
-index df8e1b9..d99a93d 100644
+index df8e1b9..7d25530 100644
 --- a/App/SessionController.swift
 +++ b/App/SessionController.swift
 @@ -2,6 +2,7 @@ import ActionModels
@@ -337,6 +439,15 @@ index df8e1b9..d99a93d 100644
      }
  
      private func follow(_ loop: AgentLoop) {
+@@ -234,7 +287,7 @@ final class SessionController: ObservableObject {
+         switch event {
+         case .partial(let text):
+             if phase == .listening { show(.listening, "Listening", heard: text) }
+-            Task { await loop.handle(partial: text) }
++            if phase == .confirming { Task { await loop.cancelPendingConfirmation() } }
+         case .utterance(let text):
+             utterances.append(text)
+             log.add("heard: \(text)")
 @@ -245,10 +298,15 @@ final class SessionController: ObservableObject {
          }
      }
@@ -362,6 +473,15 @@ index df8e1b9..d99a93d 100644
          let detail = status.detail.isEmpty ? (utterances.last ?? "") : status.detail
          show(phase, status.label, heard: detail, countdown: status.countdown.map { Int($0.rounded(.up)) })
      }
+@@ -293,7 +352,7 @@ final class SessionController: ObservableObject {
+         self.phase = phase
+         self.label = label
+         self.heard = heard
+-        island.set(.init(phase: phase, label: label, heard: heard, countdown: countdown))
++        island.set(.init(phase: phase, label: label, heard: String(heard.prefix(150)), countdown: countdown))
+     }
+ 
+     private func describe(_ error: Error) -> String {
 @@ -319,7 +378,7 @@ final class SessionController: ObservableObject {
              "audio_buffers": audio.buffers,
              "audio_level": audio.level,
@@ -424,3 +544,96 @@ index 94aebf1..3a864cb 100644
          - An instruction marked unfinished is cut off mid-sentence: the user is still speaking, \
          and you will be asked again as they say more. Emit only the steps that are already \
          certain whatever they say next, such as opening the app they named, then stop. If \
+diff --git a/Core/AgentLoop/Sources/AgentLoop/StatusText.swift b/Core/AgentLoop/Sources/AgentLoop/StatusText.swift
+index 7537507..663af2f 100644
+--- a/Core/AgentLoop/Sources/AgentLoop/StatusText.swift
++++ b/Core/AgentLoop/Sources/AgentLoop/StatusText.swift
+@@ -21,13 +21,12 @@ enum TaskFailure: Error, Equatable {
+         }
+     }
+ 
+-    /// One bounded line saying what a phone or model implementation reported.
++    /// Keep the full explanation of what a phone or model implementation reported.
+     static func describe(_ error: any Error) -> String {
+         let text = (error as? LocalizedError)?.errorDescription
+             ?? (error as? URLError)?.localizedDescription
+             ?? String(describing: error)
+-        let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? "Unknown error"
+-        return line.count > 120 ? line.prefix(119) + "\u{2026}" : line
++        return text.isEmpty ? "Unknown error" : text
+     }
+ }
+ 
+diff --git a/Core/AgentLoop/Tests/AgentLoopTests/TaskTests.swift b/Core/AgentLoop/Tests/AgentLoopTests/TaskTests.swift
+index ceab106..70069c6 100644
+--- a/Core/AgentLoop/Tests/AgentLoopTests/TaskTests.swift
++++ b/Core/AgentLoop/Tests/AgentLoopTests/TaskTests.swift
+@@ -299,10 +299,9 @@ final class TaskTests: XCTestCase {
+         XCTAssertEqual(h.statusLines.suffix(2), ["done Done|Nothing to do", "listening Listening"])
+     }
+ 
+-    func testALongErrorIsCutToOneShortLine() {
++    func testFullErrorIsAvailableForDetails() {
+         let text = TaskFailure.describe(FakeFailure(String(repeating: "x", count: 300) + "\nsecond line"))
+-        XCTAssertEqual(text.count, 120)
+-        XCTAssertTrue(text.hasSuffix("\u{2026}"))
++        XCTAssertEqual(text, String(repeating: "x", count: 300) + "\nsecond line")
+         XCTAssertEqual(TaskFailure.describe(URLError(.timedOut)), URLError(.timedOut).localizedDescription)
+     }
+ 
+diff --git a/Core/RunnerClient/Sources/RunnerClient/RunnerClient+PhoneControl.swift b/Core/RunnerClient/Sources/RunnerClient/RunnerClient+PhoneControl.swift
+index eadefe4..212f3e8 100644
+--- a/Core/RunnerClient/Sources/RunnerClient/RunnerClient+PhoneControl.swift
++++ b/Core/RunnerClient/Sources/RunnerClient/RunnerClient+PhoneControl.swift
+@@ -3,17 +3,18 @@ import StardiveProtocol
+ 
+ extension RunnerClient: PhoneControl {
+     /// Reads the screen: the visible element tree (`page_source{visible_only: true}`) and, when
+-    /// `includeImage` is true, a JPEG at one pixel per point fetched at the same time. Elements are
++    /// `includeImage` is true, a JPEG at one pixel per point fetched after the layout. Elements are
+     /// chosen, labelled and numbered as `ElementList` describes. `capturedAt` is when the requests
+     /// were sent.
+     public func observe(includeImage: Bool) async throws -> Observation {
+         let sentAt = Date()
+-        async let page = call("page_source", ["visible_only": true])
+-        let jpeg = includeImage ? try await screenshot() : nil
+-        let tree = try await page
++        // iCTRL has one UI queue. A queued screenshot expires before a slow tree read.
++        let tree = try await call("page_source", ["visible_only": true, "max_children": 100])
++        try Task.checkCancellation()
+         guard let source = tree["source"]?.stringValue else {
+             throw RunnerError.invalidResponse("page_source returned no tree text")
+         }
++        let jpeg = includeImage ? try await screenshot() : nil
+         let nodes = PageSource.parse(source)
+         let screen = try await screen(root: nodes.first { $0.kind == "Application" })
+         return Observation(
+diff --git a/Core/RunnerClient/Tests/RunnerClientTests/FakeRunnerTests.swift b/Core/RunnerClient/Tests/RunnerClientTests/FakeRunnerTests.swift
+index fb5d81f..920dc2b 100644
+--- a/Core/RunnerClient/Tests/RunnerClientTests/FakeRunnerTests.swift
++++ b/Core/RunnerClient/Tests/RunnerClientTests/FakeRunnerTests.swift
+@@ -173,12 +173,22 @@ final class FakeRunnerTests: XCTestCase {
+         XCTAssertEqual(seen.appBundleID, "com.apple.mobilenotes")
+         XCTAssertTrue(seen.keyboardVisible)
+         XCTAssertGreaterThanOrEqual(seen.capturedAt, sentAfter)
+-        XCTAssertEqual(runner.calls.sorted { $0.method < $1.method }, [
+-            .init("page_source", ["visible_only": true]),
++        XCTAssertEqual(runner.calls, [
++            .init("page_source", ["visible_only": true, "max_children": 100]),
+             .init("screenshot", ["format": "jpeg", "scale": 1, "quality": 0.5]),
+         ])
+     }
+ 
++    func testFailedLayoutDoesNotQueueScreenshot() async throws {
++        let runner = try await FakeRunner { _ in .rpcError(code: -32000, message: "busy") }
++        defer { runner.stop() }
++        do {
++            _ = try await runner.client().observe(includeImage: true)
++            XCTFail("Expected the layout failure")
++        } catch RunnerError.rpc(let code, _) { XCTAssertEqual(code, -32000) }
++        XCTAssertEqual(runner.calls.map { $0.method }, ["page_source"])
++    }
++
+     func testObserveWithoutARootAsksDeviceInfoForTheScreenOnce() async throws {
+         let runner = try await FakeRunner { call in
+             switch call.method {

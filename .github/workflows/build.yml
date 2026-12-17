@@ -38,3 +38,4 @@ jobs:
         run: |
           swift test --package-path src/Core/ActionModels
           swift test --package-path src/Core/AgentLoop
+          swift test --package-path src/Core/RunnerClient --filter FakeRunnerTests
