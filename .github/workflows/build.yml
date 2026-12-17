@@ -15,7 +15,9 @@ jobs:
           git clone https://github.com/DanielOu1208/stardive.git src
           git -C src checkout --detach 8fa7fbeda4468e36faa2881e6a627a3ad63b00f9
           git -C src apply ../free.patch
-          cp DevicePlanner.swift IntelligencePanel.swift src/App/
+          cp DevicePlanner.swift IntelligencePanel.swift Dictation.swift src/App/
+          swiftc Dictation.swift DictationTests.swift -o check-audio
+          ./check-audio
           command -v xcodegen || brew install xcodegen
       - name: Build iPhone app without debug control server
         working-directory: src

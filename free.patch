@@ -1,8 +1,8 @@
 diff --git a/App/ContentView.swift b/App/ContentView.swift
-index 8e8e17f..e021b18 100644
+index 8e8e17f..df47d4a 100644
 --- a/App/ContentView.swift
 +++ b/App/ContentView.swift
-@@ -3,16 +3,32 @@ import SwiftUI
+@@ -3,16 +3,36 @@ import SwiftUI
  struct ContentView: View {
      @EnvironmentObject private var session: SessionController
  
@@ -29,6 +29,10 @@ index 8e8e17f..e021b18 100644
 +                    Text(GPTChoice.selected.title + " \u{00b7} " + GPTChoice.display(GPTChoice.selected.effort))
 +                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
 +                }
++                if session.isRunning {
++                    Text(session.transcribing ? "Transcribing..." : DictationChoice.selected.title)
++                        .font(.caption).foregroundStyle(.secondary)
++                }
 +                Text(session.isRunning ? session.label : "Choose a model to control your iPhone.")
                      .font(.subheadline)
                      .foregroundStyle(.secondary)
@@ -38,7 +42,7 @@ index 8e8e17f..e021b18 100644
  
              LevelBar(level: session.isRunning ? session.level : 0)
                  .frame(height: 6)
-@@ -20,13 +36,15 @@ struct ContentView: View {
+@@ -20,13 +40,15 @@ struct ContentView: View {
  
              ScrollView {
                  VStack(alignment: .leading, spacing: 10) {
@@ -56,26 +60,26 @@ index 8e8e17f..e021b18 100644
                          Text(session.heard)
                              .foregroundStyle(.secondary)
                              .frame(maxWidth: .infinity, alignment: .leading)
-@@ -36,6 +54,18 @@ struct ContentView: View {
+@@ -36,6 +58,18 @@ struct ContentView: View {
                  .padding(.horizontal, 20)
              }
  
 +            if session.isRunning {
 +                HStack {
-+                    TextField("Type a phone command", text: $command)
++                    TextField("Send a command or correction", text: $command)
 +                        .focused($typing).submitLabel(.send).onSubmit { submit() }
 +                        .textFieldStyle(.roundedBorder)
 +                    Button { submit() } label: {
 +                        Image(systemName: "arrow.up.circle.fill").font(.title)
 +                    }.disabled(command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-+                     .accessibilityLabel("Run command")
++                     .accessibilityLabel("Send and steer")
 +                }.padding(.horizontal, 20)
 +            }
 +
              if !session.problem.isEmpty {
                  Text(session.problem)
                      .font(.footnote)
-@@ -46,14 +76,15 @@ struct ContentView: View {
+@@ -46,14 +80,15 @@ struct ContentView: View {
  
              Button {
                  Task {
@@ -116,10 +120,18 @@ index 72b0c92..8609843 100644
      }
  
 diff --git a/App/SessionController.swift b/App/SessionController.swift
-index df8e1b9..b28dcdb 100644
+index df8e1b9..d99a93d 100644
 --- a/App/SessionController.swift
 +++ b/App/SessionController.swift
-@@ -19,7 +19,7 @@ final class SessionController: ObservableObject {
+@@ -2,6 +2,7 @@ import ActionModels
+ import AgentLoop
+ import AVFoundation
+ import Combine
++import UIKit
+ import Foundation
+ import RunnerClient
+ import SonioxSpeech
+@@ -19,7 +20,7 @@ final class SessionController: ObservableObject {
          var description: String {
              switch self {
              case .microphoneDenied: "Microphone access was denied."
@@ -128,7 +140,7 @@ index df8e1b9..b28dcdb 100644
              }
          }
      }
-@@ -29,6 +29,7 @@ final class SessionController: ObservableObject {
+@@ -29,11 +30,17 @@ final class SessionController: ObservableObject {
      @Published private(set) var isRunning = false
      @Published private(set) var phase: Phase = .listening
      @Published private(set) var label = "Idle"
@@ -136,7 +148,17 @@ index df8e1b9..b28dcdb 100644
      @Published private(set) var heard = ""
      @Published private(set) var utterances: [String] = []
      @Published private(set) var problem = ""
-@@ -46,7 +47,7 @@ final class SessionController: ObservableObject {
+     @Published private(set) var level: Float = 0
+ 
++    private var uploads: [UUID: Task<Void, Never>] = [:]
++    private var upload: Task<Void, Never>?
++    private var savedIdle: Bool?
++    private var audioEpoch = Date.distantPast
++    @Published private(set) var transcribing = false
+     private let mic = MicCapture()
+     /// Apple's on-device recogniser, used when no Soniox key is stored.
+     private let appleSpeech = SpeechPipeline()
+@@ -46,7 +53,7 @@ final class SessionController: ObservableObject {
      private var phone: RunnerClient?
      private var work: [Task<Void, Never>] = []
      private var meter: Timer?
@@ -145,7 +167,7 @@ index df8e1b9..b28dcdb 100644
      private var startedAt: Date?
      private var modelName = ""
      private var lastTask: TaskMetrics?
-@@ -71,6 +72,7 @@ final class SessionController: ObservableObject {
+@@ -71,6 +78,7 @@ final class SessionController: ObservableObject {
          defer { isStarting = false }
          problem = ""
          utterances = []
@@ -153,16 +175,41 @@ index df8e1b9..b28dcdb 100644
          lastTask = nil
          log.add("session started")
          phase = .thinking
-@@ -83,7 +85,7 @@ final class SessionController: ObservableObject {
+@@ -83,7 +91,8 @@ final class SessionController: ObservableObject {
              let model = try makeModel()
              let phone = try await connectRunner()
              self.phone = phone
 -            let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model)
-+            let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model, config: .init(maxModelCalls: UserDefaults.standard.string(forKey: "commandProvider") == "luna" ? 8 : 12, confirmationSeconds: 5, startsWhileSpeaking: false))
++            let limit = min(100, max(1, UserDefaults.standard.object(forKey: "planningCalls") as? Int ?? 24))
++            let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model, config: .init(maxActions: max(25, limit * 2), maxModelCalls: limit, confirmationSeconds: 5, startsWhileSpeaking: false))
              self.loop = loop
              modelName = model.name
              ignoresSpeech = !listening
-@@ -141,27 +143,22 @@ final class SessionController: ObservableObject {
+@@ -102,6 +111,10 @@ final class SessionController: ObservableObject {
+             return
+         }
+ 
++        if UserDefaults.standard.object(forKey: "stayAwake") as? Bool ?? true {
++            savedIdle = UIApplication.shared.isIdleTimerDisabled
++            UIApplication.shared.isIdleTimerDisabled = true
++        }
+         isRunning = true
+         startedAt = .now
+         if !island.lastError.isEmpty { problem = island.lastError }
+@@ -123,6 +136,12 @@ final class SessionController: ObservableObject {
+     }
+ 
+     private func teardown() async {
++        if let savedIdle { UIApplication.shared.isIdleTimerDisabled = savedIdle }
++        savedIdle = nil
++        for pending in uploads.values { pending.cancel() }
++        uploads.removeAll()
++        upload = nil
++        transcribing = false
+         meter?.invalidate()
+         meter = nil
+         work.forEach { $0.cancel() }
+@@ -141,27 +160,22 @@ final class SessionController: ObservableObject {
  
      // MARK: - Parts
  
@@ -204,7 +251,7 @@ index df8e1b9..b28dcdb 100644
      }
  
      /// Uses the stored pairing with the on-phone runner, or asks the user to approve a new one.
-@@ -186,28 +183,15 @@ final class SessionController: ObservableObject {
+@@ -186,28 +200,67 @@ final class SessionController: ObservableObject {
      }
  
      private func startListening() async throws {
@@ -215,33 +262,82 @@ index df8e1b9..b28dcdb 100644
 -            }
 -            appleSpeech.onUtterance = { [weak self] text in
 -                Task { @MainActor in self?.receive(.utterance(text)) }
--            }
++        let selection = DictationChoice.selected
++        if selection != .apple {
++            guard let key = SecretStore.get(.openai), !key.isEmpty else {
++                throw TranscriptionAPI.Failure(message: "Save an OpenAI API key for dictation or choose On iPhone dictation.")
+             }
 -            try appleSpeech.start()
 -            usingAppleSpeech = true
--            return
-+        try await SpeechPipeline.requestPermissions()
-+        appleSpeech.onPartial = { [weak self] text in
-+            Task { @MainActor in self?.receive(.partial(text)) }
++            let (frames, sink) = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingNewest(64))
++            mic.onAudio = { data in _ = sink.yield(data) }
++            try mic.start()
++            work.append(Task { @MainActor [weak self] in
++                var detector = SpeechClips()
++                var epoch = Date.distantPast
++                for await data in frames {
++                    guard let self, !Task.isCancelled else { return }
++                    if epoch != self.audioEpoch { detector = SpeechClips(); epoch = self.audioEpoch }
++                    guard let event = detector.push(data) else { continue }
++                    switch event {
++                    case .started:
++                        if self.phase == .confirming { await self.loop?.cancelPendingConfirmation() }
++                    case .tooLong:
++                        self.problem = "Over 45 seconds. Pause, then repeat a shorter command."
++                    case .audio(let clip):
++                        self.sendClip(clip, selection: selection, key: key)
++                    }
++                }
++            })
+             return
          }
 -        let recognizer = SonioxSpeechRecognizer(apiKey: key)
 -        self.recognizer = recognizer
 -        work.append(Task { [weak self] in
 -            for await event in recognizer.events {
 -                self?.receive(event)
--            }
--        })
--        try await recognizer.start(sampleRate: MicCapture.outputSampleRate)
--        mic.onAudio = { [recognizer] audio in recognizer.append(pcm16: audio) }
--        try mic.start()
++        try await SpeechPipeline.requestPermissions()
++        appleSpeech.onPartial = { [weak self] text in
++            Task { @MainActor in self?.receive(.partial(text)) }
++        }
 +        appleSpeech.onUtterance = { [weak self] text in
 +            Task { @MainActor in self?.receive(.utterance(text)) }
 +        }
 +        try appleSpeech.start()
 +        usingAppleSpeech = true
++    }
++
++    private func sendClip(_ clip: Data, selection: DictationChoice, key: String) {
++        guard uploads.count < 3 else { problem = "Dictation is busy. Repeat after it finishes."; return }
++        let id = UUID()
++        let previous = upload
++        transcribing = true
++        problem = ""
++        upload = Task { @MainActor [weak self] in
++            defer {
++                self?.uploads[id] = nil
++                self?.transcribing = !(self?.uploads.isEmpty ?? true)
+             }
+-        })
+-        try await recognizer.start(sampleRate: MicCapture.outputSampleRate)
+-        mic.onAudio = { [recognizer] audio in recognizer.append(pcm16: audio) }
+-        try mic.start()
++            await previous?.value
++            guard !Task.isCancelled, self?.isRunning == true else { return }
++            do {
++                let text = try await TranscriptionAPI.run(clip, model: selection, key: key)
++                guard !Task.isCancelled, let self, self.isRunning else { return }
++                self.receive(.utterance(text))
++            } catch {
++                guard !Task.isCancelled else { return }
++                self?.problem = error.localizedDescription
++            }
++        }
++        uploads[id] = upload
      }
  
      private func follow(_ loop: AgentLoop) {
-@@ -245,7 +229,7 @@ final class SessionController: ObservableObject {
+@@ -245,10 +298,15 @@ final class SessionController: ObservableObject {
          }
      }
  
@@ -250,7 +346,15 @@ index df8e1b9..b28dcdb 100644
      func inject(utterance text: String) async {
          guard let loop, !text.isEmpty else { return }
          utterances.append(text)
-@@ -285,6 +269,7 @@ final class SessionController: ObservableObject {
++        audioEpoch = Date()
++        for pending in uploads.values { pending.cancel() }
++        uploads.removeAll()
++        upload = nil
++        transcribing = false
+         log.add("injected: \(text)")
+         await loop.handle(utterance: text)
+     }
+@@ -285,6 +343,7 @@ final class SessionController: ObservableObject {
  
      private func apply(_ status: AgentStatus) {
          let phase = Phase(rawValue: status.phase.rawValue) ?? .listening
@@ -258,6 +362,15 @@ index df8e1b9..b28dcdb 100644
          let detail = status.detail.isEmpty ? (utterances.last ?? "") : status.detail
          show(phase, status.label, heard: detail, countdown: status.countdown.map { Int($0.rounded(.up)) })
      }
+@@ -319,7 +378,7 @@ final class SessionController: ObservableObject {
+             "audio_buffers": audio.buffers,
+             "audio_level": audio.level,
+             "model": modelName,
+-            "speech": ignoresSpeech ? "off" : usingAppleSpeech ? "apple" : "soniox",
++            "speech": ignoresSpeech ? "off" : usingAppleSpeech ? "apple" : DictationChoice.selected.rawValue,
+             "island_showing": island.isShowing,
+             "island_updates": island.updatesSent,
+             "island_error": island.lastError,
 diff --git a/App/SpeechPipeline.swift b/App/SpeechPipeline.swift
 index 57b4e3a..05ebfae 100644
 --- a/App/SpeechPipeline.swift

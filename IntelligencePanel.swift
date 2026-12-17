@@ -82,6 +82,38 @@ private struct OpenAIOptions: View {
     }
 }
 
+private struct SessionOptions: View {
+    @AppStorage("dictationID") private var dictation = "apple"
+    @AppStorage("planningCalls") private var calls = 24
+    @AppStorage("stayAwake") private var awake = true
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            LabeledContent("Dictation") {
+                Picker("Dictation", selection: $dictation) {
+                    ForEach(DictationChoice.allCases) { option in
+                        Text(option.title).tag(option.rawValue)
+                    }
+                }.labelsHidden().pickerStyle(.menu)
+            }
+            if dictation != "apple" {
+                Text("Talk sends detected audio, including possible background speech, to OpenAI for paid transcription. Use a quiet room. Pause for a second between commands.").font(.caption)
+                Text("Uses the key saved under OpenAI API, even with a different planning model.").font(.caption)
+            }
+            Divider()
+            Stepper("Max calls per turn · \(calls)", value: $calls, in: 1...100)
+            HStack {
+                ForEach([8, 16, 24, 50, 100], id: \.self) { n in
+                    Button(String(n)) { calls = n }.buttonStyle(.bordered).tint(calls == n ? .blue : .secondary)
+                }
+            }
+            Text("A new instruction or correction starts a fresh budget. Dictation is separate. Higher limits can cost more.").font(.caption)
+            Divider()
+            Toggle("Keep awake during Talk", isOn: $awake)
+            Text("Applies while Stardive is on screen. Other apps use iPhone Auto-Lock.").font(.caption)
+        }.foregroundStyle(.primary)
+    }
+}
+
 struct IntelligencePanel: View {
     @AppStorage("commandProvider") private var mode = "local"
     @State private var key = ""
@@ -109,7 +141,7 @@ struct IntelligencePanel: View {
                 Text(DevicePlanner.ready ? "Uses visible labels and recent steps on this phone." : "Turn on Apple Intelligence for multi-step tasks.")
             } else {
                 if luna { OpenAIOptions() } else { Label("OpenRouter \u{00b7} Gemma 4 31B", systemImage: "eye").font(.headline) }
-                Text(luna ? "Uses your OpenAI API balance. Up to 8 requests per task. No provider fallback." : "Free models only, subject to usage limits. Nemotron backup.")
+                Text(luna ? "Uses your OpenAI API balance. No provider fallback." : "Free models only, subject to usage limits. Nemotron backup.")
                 Text("Screenshots, visible text, commands and recent actions go to " + (luna ? "OpenAI." : "OpenRouter and its providers.") + " Stop before opening sensitive screens.")
                 if saved {
                     Label("Key saved on this iPhone", systemImage: "lock.fill").foregroundStyle(.green)
@@ -137,7 +169,7 @@ struct IntelligencePanel: View {
                 if !error.isEmpty { Text(error).foregroundStyle(.red) }
             }
             Divider()
-            Label("English (US) · On-device speech", systemImage: "mic")
+            SessionOptions()
             Text("Start iCTRL first. Tap Talk, then speak or type a command. Try “Open Calculator and multiply 12 by 12.”")
         }
         .font(.footnote)
