@@ -1,16 +1,26 @@
 diff --git a/App/ContentView.swift b/App/ContentView.swift
-index 8e8e17f..5630cdd 100644
+index 8e8e17f..0e887f5 100644
 --- a/App/ContentView.swift
 +++ b/App/ContentView.swift
-@@ -20,6 +20,7 @@ struct ContentView: View {
+@@ -20,13 +20,15 @@ struct ContentView: View {
  
              ScrollView {
                  VStack(alignment: .leading, spacing: 10) {
+-                    ForEach(Array(session.utterances.enumerated()), id: \.offset) { _, text in
 +                    if !session.isRunning { IntelligencePanel().disabled(session.isStarting) }
-                     ForEach(Array(session.utterances.enumerated()), id: \.offset) { _, text in
++                    if !session.latestResult.isEmpty { Text(session.latestResult).font(.headline).textSelection(.enabled).padding(12).frame(maxWidth: .infinity, alignment: .leading).background(.blue.opacity(0.15), in: RoundedRectangle(cornerRadius: 12)) }
++                    ForEach(Array(session.utterances.enumerated().reversed()), id: \.offset) { _, text in
                          Text(text)
                              .frame(maxWidth: .infinity, alignment: .leading)
-@@ -49,11 +50,12 @@ struct ContentView: View {
+                             .padding(12)
+                             .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                     }
+-                    if session.isRunning, !session.heard.isEmpty, session.heard != session.utterances.last {
++                    if session.isRunning, !session.heard.isEmpty, session.heard != session.utterances.last, !session.latestResult.hasSuffix(session.heard) {
+                         Text(session.heard)
+                             .foregroundStyle(.secondary)
+                             .frame(maxWidth: .infinity, alignment: .leading)
+@@ -49,11 +51,12 @@ struct ContentView: View {
                      if session.isRunning { await session.stop() } else { await session.start() }
                  }
              } label: {
@@ -25,7 +35,7 @@ index 8e8e17f..5630cdd 100644
              .tint(session.isRunning ? .red : .blue)
              .accessibilityIdentifier("talk-button")
 diff --git a/App/SessionController.swift b/App/SessionController.swift
-index df8e1b9..1831f46 100644
+index df8e1b9..681951d 100644
 --- a/App/SessionController.swift
 +++ b/App/SessionController.swift
 @@ -19,7 +19,7 @@ final class SessionController: ObservableObject {
@@ -37,7 +47,15 @@ index df8e1b9..1831f46 100644
              }
          }
      }
-@@ -46,7 +46,7 @@ final class SessionController: ObservableObject {
+@@ -29,6 +29,7 @@ final class SessionController: ObservableObject {
+     @Published private(set) var isRunning = false
+     @Published private(set) var phase: Phase = .listening
+     @Published private(set) var label = "Idle"
++    @Published private(set) var latestResult = ""
+     @Published private(set) var heard = ""
+     @Published private(set) var utterances: [String] = []
+     @Published private(set) var problem = ""
+@@ -46,7 +47,7 @@ final class SessionController: ObservableObject {
      private var phone: RunnerClient?
      private var work: [Task<Void, Never>] = []
      private var meter: Timer?
@@ -46,7 +64,15 @@ index df8e1b9..1831f46 100644
      private var startedAt: Date?
      private var modelName = ""
      private var lastTask: TaskMetrics?
-@@ -83,7 +83,7 @@ final class SessionController: ObservableObject {
+@@ -71,6 +72,7 @@ final class SessionController: ObservableObject {
+         defer { isStarting = false }
+         problem = ""
+         utterances = []
++        latestResult = ""
+         lastTask = nil
+         log.add("session started")
+         phase = .thinking
+@@ -83,7 +85,7 @@ final class SessionController: ObservableObject {
              let model = try makeModel()
              let phone = try await connectRunner()
              self.phone = phone
@@ -55,7 +81,7 @@ index df8e1b9..1831f46 100644
              self.loop = loop
              modelName = model.name
              ignoresSpeech = !listening
-@@ -141,27 +141,10 @@ final class SessionController: ObservableObject {
+@@ -141,27 +143,10 @@ final class SessionController: ObservableObject {
  
      // MARK: - Parts
  
@@ -86,7 +112,7 @@ index df8e1b9..1831f46 100644
      }
  
      /// Uses the stored pairing with the on-phone runner, or asks the user to approve a new one.
-@@ -186,28 +169,15 @@ final class SessionController: ObservableObject {
+@@ -186,28 +171,15 @@ final class SessionController: ObservableObject {
      }
  
      private func startListening() async throws {
@@ -123,10 +149,27 @@ index df8e1b9..1831f46 100644
      }
  
      private func follow(_ loop: AgentLoop) {
+@@ -285,6 +257,7 @@ final class SessionController: ObservableObject {
+ 
+     private func apply(_ status: AgentStatus) {
+         let phase = Phase(rawValue: status.phase.rawValue) ?? .listening
++        if status.phase == .error || status.phase == .done { latestResult = status.label + " - " + status.detail }
+         let detail = status.detail.isEmpty ? (utterances.last ?? "") : status.detail
+         show(phase, status.label, heard: detail, countdown: status.countdown.map { Int($0.rounded(.up)) })
+     }
 diff --git a/App/SpeechPipeline.swift b/App/SpeechPipeline.swift
-index 57b4e3a..803fe18 100644
+index 57b4e3a..05ebfae 100644
 --- a/App/SpeechPipeline.swift
 +++ b/App/SpeechPipeline.swift
+@@ -24,7 +24,7 @@ final class SpeechPipeline {
+     var onUtterance: ((String) -> Void)?
+ 
+     /// Seconds without a transcript change that end an utterance.
+-    var endpointSilence: TimeInterval = 0.7
++    var endpointSilence: TimeInterval = 1.05
+ 
+     private let engine = AVAudioEngine()
+     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
 @@ -58,7 +58,7 @@ final class SpeechPipeline {
  
      func start() throws {
