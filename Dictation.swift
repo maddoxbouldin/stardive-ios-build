@@ -114,3 +114,15 @@ enum TranscriptionAPI {
         return text
     }
 }
+
+
+enum MicCommand {
+    static func mutedState(_ text: String) -> Bool? {
+        let words = text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
+        switch words {
+        case "mute", "mute mic", "mute microphone": return true
+        case "unmute", "un mute", "unmute mic", "unmute microphone": return false
+        default: return nil
+        }
+    }
+}

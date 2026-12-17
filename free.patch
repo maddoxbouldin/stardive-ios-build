@@ -1,8 +1,8 @@
 diff --git a/App/ContentView.swift b/App/ContentView.swift
-index 8e8e17f..4861776 100644
+index 8e8e17f..1095f50 100644
 --- a/App/ContentView.swift
 +++ b/App/ContentView.swift
-@@ -3,78 +3,143 @@ import SwiftUI
+@@ -3,78 +3,144 @@ import SwiftUI
  struct ContentView: View {
      @EnvironmentObject private var session: SessionController
  
@@ -19,10 +19,7 @@ index 8e8e17f..4861776 100644
 +    @AppStorage("commandProvider") private var mode = "local"
 +    @State private var command = ""
 +    @FocusState private var typing: Bool
- 
--            LevelBar(level: session.isRunning ? session.level : 0)
--                .frame(height: 6)
--                .padding(.horizontal, 48)
++
 +    private func submit() {
 +        let instruction = command.trimmingCharacters(in: .whitespacesAndNewlines)
 +        guard !instruction.isEmpty, session.isRunning else { return }
@@ -30,14 +27,24 @@ index 8e8e17f..4861776 100644
 +        command = ""
 +        Task { await session.inject(utterance: instruction) }
 +    }
- 
-+    private var running: Bool { session.isRunning }
 +
++    private var running: Bool { session.isRunning }
+ 
+-            LevelBar(level: session.isRunning ? session.level : 0)
+-                .frame(height: 6)
+-                .padding(.horizontal, 48)
++    @AppStorage("fullAccess") private var full = false
++    @AppStorage("limitCalls") private var limited = true
+ 
 +    var body: some View {
-+        ZStack {
-+            Color(red: 0.04, green: 0.055, blue: 0.09).ignoresSafeArea()
-+            RadialGradient(colors: [.indigo.opacity(0.34), .clear], center: .topTrailing,
-+                           startRadius: 0, endRadius: 420).ignoresSafeArea()
++        VStack(spacing: 0) {
++            HStack(spacing: 10) {
++                Image(systemName: "waveform").font(.title3.bold()).foregroundStyle(.orange)
++                Text("Stardive").font(.title2.weight(.semibold)).tracking(-0.6)
++                Spacer()
++                if full { Text("Full Access").foregroundStyle(.orange).font(.caption.weight(.medium)) }
++                if !limited { Image(systemName: "infinity").accessibilityLabel("Unlimited") }
++            }.padding(.horizontal, 22).padding(.vertical, 16)
              ScrollView {
 -                VStack(alignment: .leading, spacing: 10) {
 -                    ForEach(Array(session.utterances.enumerated()), id: \.offset) { _, text in
@@ -46,18 +53,6 @@ index 8e8e17f..4861776 100644
 -                            .padding(12)
 -                            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
 +                VStack(alignment: .leading, spacing: 16) {
-+                    HStack(spacing: 12) {
-+                        Image(systemName: "sparkle.magnifyingglass")
-+                            .font(.title2.bold()).foregroundStyle(.black)
-+                            .frame(width: 42, height: 42)
-+                            .background(LinearGradient(colors: [.mint, .cyan], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 14))
-+                        Text("Stardive").font(.system(.title, design: .rounded, weight: .bold))
-+                        Spacer()
-+                        if running {
-+                            Label("Live", systemImage: "circle.fill").font(.caption.bold())
-+                                .foregroundStyle(.mint).padding(9).background(.mint.opacity(0.1), in: Capsule())
-+                        }
-+                    }.padding(.vertical, 6)
 +                    if !session.problem.isEmpty { Notice(text: session.problem, issue: true) }
 +                    if running { live }
 +                    if !session.latestResult.isEmpty {
@@ -68,38 +63,39 @@ index 8e8e17f..4861776 100644
 -                            .foregroundStyle(.secondary)
 -                            .frame(maxWidth: .infinity, alignment: .leading)
 -                            .padding(12)
-+                    if running { history }
-+                    else {
++                    if running {
++                        history
++                    } else {
 +                        IntelligencePanel().disabled(session.isStarting)
-+                        Label("Start iCTRL first. Then tap Talk to speak or type.", systemImage: "info.circle")
-+                            .font(.footnote).foregroundStyle(.secondary)
                      }
-+                }.padding(.horizontal, 18).padding(.vertical, 12)
++                }.padding(.horizontal, 18).padding(.vertical, 8)
 +            }.scrollDismissesKeyboard(.interactively)
++            dock
 +        }
-+        .safeAreaInset(edge: .bottom, spacing: 0) { dock }
-+        .preferredColorScheme(.dark).tint(.mint)
++        .background(Color(white: 0.04).ignoresSafeArea())
++        .preferredColorScheme(.dark).tint(.white)
 +    }
 +
 +    private var live: some View {
-+        VStack(alignment: .leading, spacing: 14) {
-+            Text(session.transcribing ? "Transcribing…" : session.label)
-+                .font(.system(.title2, design: .rounded, weight: .semibold))
++        VStack(spacing: 12) {
++            Text(mode == "luna" ? GPTChoice.selected.title + "  ·  " + GPTChoice.display(GPTChoice.selected.effort) : (mode == "router" ? "Free Vision" : "On iPhone"))
++                .font(.subheadline).foregroundStyle(.secondary)
 +            HStack(spacing: 4) {
-+                ForEach(0..<31, id: \.self) { i in
-+                    Capsule().fill(i % 3 == 0 ? Color.cyan : Color.mint)
-+                        .frame(maxWidth: .infinity)
-+                        .frame(height: 4 + CGFloat(session.level) * CGFloat(10 + (i * 19) % 36))
++                ForEach(0..<29, id: \.self) { i in
++                    Capsule().fill(session.muted ? Color.gray : Color.orange)
++                        .frame(width: 3, height: session.muted ? 3 : 4 + CGFloat(session.level) * CGFloat(12 + (i * 17) % 43))
                  }
 -                .padding(.horizontal, 20)
-+            }.frame(height: 50).animation(.easeOut(duration: 0.12), value: session.level)
-+            if !session.heard.isEmpty && !session.latestResult.hasSuffix(session.heard) {
-+                Text(session.heard).font(.body).textSelection(.enabled)
++            }.frame(height: 60).animation(.linear(duration: 0.1), value: session.level)
++            Text(session.muted && session.phase == .listening ? "Muted" : (session.transcribing ? "Transcribing…" : session.label))
++                .font(.title.weight(.medium)).tracking(-0.7)
++            if session.muted {
++                Text(session.wakeAvailable ? "Say “unmute” or tap the mic" : "Voice input paused")
++                    .font(.footnote).foregroundStyle(.secondary)
++            } else if !session.heard.isEmpty && !session.latestResult.hasSuffix(session.heard) && session.utterances.last != session.heard {
++                Text(session.heard).textSelection(.enabled).multilineTextAlignment(.center)
              }
-+            Divider()
-+            Label(mode == "luna" ? GPTChoice.selected.title + " · " + GPTChoice.display(GPTChoice.selected.effort) : (mode == "router" ? "Free Vision" : "On iPhone"), systemImage: "sparkles")
-+            Label(DictationChoice.selected.title, systemImage: "mic")
-+        }.font(.subheadline).diveCard()
++        }.frame(maxWidth: .infinity).padding(.vertical, 14)
 +    }
  
 -            if !session.problem.isEmpty {
@@ -108,67 +104,76 @@ index 8e8e17f..4861776 100644
 -                    .foregroundStyle(.red)
 -                    .multilineTextAlignment(.center)
 -                    .padding(.horizontal, 24)
+-            }
 +    @ViewBuilder private var history: some View {
-+        if session.utterances.isEmpty {
-+            Text("Try “Open Calculator and multiply 12 by 12.”").font(.callout).foregroundStyle(.secondary)
-+        } else {
-+            Text("Your instructions").font(.headline)
-+            ForEach(Array(session.utterances.enumerated().reversed()), id: \.offset) { _, text in
-+                Text(text).textSelection(.enabled).padding(14)
-+                    .background(.indigo.opacity(0.26), in: RoundedRectangle(cornerRadius: 18))
-+                    .frame(maxWidth: .infinity, alignment: .trailing)
-             }
++        ForEach(Array(session.utterances.enumerated().reversed()), id: \.offset) { _, text in
++            Text(text).textSelection(.enabled).padding(.horizontal, 16).padding(.vertical, 12)
++                .background(Color(white: 0.16), in: RoundedRectangle(cornerRadius: 19))
++                .frame(maxWidth: .infinity, alignment: .trailing)
 +        }
 +    }
  
-+    private var dock: some View {
-+        VStack(spacing: 12) {
-+            if running {
-+                HStack {
-+                    TextField("Command or correction", text: $command, axis: .vertical)
-+                        .lineLimit(1...4).focused($typing)
-+                    Button { submit() } label: {
-+                        Image(systemName: "arrow.up.circle.fill").font(.largeTitle)
-+                    }.disabled(command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-+                        .accessibilityLabel("Send and steer")
-+                }.padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 8)
-+                    .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 20))
-+            }
-             Button {
-+                typing = false
-                 Task {
+-            Button {
+-                Task {
 -                    if session.isRunning { await session.stop() } else { await session.start() }
-+                    if running { command = ""; await session.stop() }
-+                    else { await session.start() }
-                 }
-             } label: {
+-                }
+-            } label: {
 -                Label(session.isRunning ? "Stop" : "Talk", systemImage: session.isRunning ? "stop.fill" : "waveform")
 -                    .font(.title3.weight(.semibold))
 -                    .frame(maxWidth: .infinity)
 -                    .padding(.vertical, 16)
--            }
++    private var dock: some View {
++        VStack(spacing: 14) {
++            if running {
++                HStack {
++                    TextField("Send a correction", text: $command, axis: .vertical)
++                        .lineLimit(1...4).focused($typing)
++                    Button { submit() } label: {
++                        Image(systemName: "arrow.up.circle.fill").font(.title)
++                    }.disabled(command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
++                        .accessibilityLabel("Send")
++                }.padding(.leading, 16).padding(.trailing, 10).padding(.vertical, 10)
++                    .background(Color(white: 0.12), in: RoundedRectangle(cornerRadius: 22))
+             }
 -            .buttonStyle(.borderedProminent)
 -            .tint(session.isRunning ? .red : .blue)
 -            .accessibilityIdentifier("talk-button")
 -            .padding(.horizontal, 24)
 -            .padding(.bottom, 24)
 -        }
-+                Label(running ? "Stop session" : (session.isStarting ? "Connecting…" : (mode == "luna" ? "Talk · OpenAI API" : "Talk")), systemImage: running ? "stop.fill" : "waveform")
-+                    .font(.headline).foregroundStyle(running ? Color.white : Color.black)
-+                    .frame(maxWidth: .infinity).frame(height: 54)
-+                    .background(running ? Color.red.opacity(0.8) : Color.mint, in: RoundedRectangle(cornerRadius: 18))
-+            }.disabled(session.isStarting).accessibilityIdentifier("talk-button")
-+        }.padding(.horizontal, 18).padding(.vertical, 12).background(.ultraThinMaterial)
++            HStack(spacing: 12) {
++                if running {
++                    Button {
++                        Task { await session.setMuted(!session.muted) }
++                    } label: {
++                        Label(session.muted ? "Unmute" : "Mute", systemImage: session.muted ? "mic.slash.fill" : "mic.fill")
++                            .foregroundStyle(session.muted ? Color.black : Color.white)
++                            .frame(maxWidth: .infinity).frame(height: 54)
++                            .background(session.muted ? Color.orange : Color(white: 0.17), in: Capsule())
++                    }.disabled(session.switchingMic).accessibilityIdentifier("mute-button")
++                }
++                Button {
++                    typing = false
++                    Task {
++                        if running { command = ""; await session.stop() }
++                        else { await session.start() }
++                    }
++                } label: {
++                    Label(running ? "Stop" : (session.isStarting ? "Connecting…" : "Talk"), systemImage: running ? "stop.fill" : "mic.fill")
++                        .foregroundStyle(Color.black).frame(maxWidth: .infinity).frame(height: 54)
++                        .background(Color(white: 0.96), in: Capsule())
++                }.disabled(session.isStarting).accessibilityIdentifier("talk-button")
++            }.font(.headline).buttonStyle(.plain)
++        }.padding(.horizontal, 18).padding(.vertical, 12)
      }
  }
  
 -private struct LevelBar: View {
 -    let level: Float
 +extension View {
-+    func diveCard() -> some View {
-+        padding(18).frame(maxWidth: .infinity, alignment: .leading)
-+            .background(Color(red: 0.093, green: 0.115, blue: 0.165), in: RoundedRectangle(cornerRadius: 22))
-+            .overlay(RoundedRectangle(cornerRadius: 22).stroke(.white.opacity(0.08)))
++    func panel() -> some View {
++        padding(16).frame(maxWidth: .infinity, alignment: .leading)
++            .background(Color(white: 0.105), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
 +    }
 +}
  
@@ -186,7 +191,7 @@ index 8e8e17f..4861776 100644
 +        VStack(alignment: .leading, spacing: 12) {
 +            HStack {
 +                Label(issue ? "Needs attention" : "Latest result", systemImage: issue ? "exclamationmark.triangle" : "checkmark.circle")
-+                    .foregroundStyle(issue ? Color.orange : Color.mint).font(.headline)
++                    .foregroundStyle(issue ? Color.orange : Color.white).font(.headline)
 +                Spacer()
 +                Button { UIPasteboard.general.string = text } label: { Image(systemName: "doc.on.doc") }
 +                    .accessibilityLabel("Copy details")
@@ -196,7 +201,7 @@ index 8e8e17f..4861776 100644
 +                Text("iCTRL is busy reading the screen. Stop Talk and reopen iCTRL if it stays stuck. Check what already ran before repeating the command.").font(.callout)
 +            }
 +            Text(text).font(.callout).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-+        }.diveCard()
++        }.panel()
      }
  }
 diff --git a/App/SecretStore.swift b/App/SecretStore.swift
@@ -222,7 +227,7 @@ index 72b0c92..8609843 100644
      }
  
 diff --git a/App/SessionController.swift b/App/SessionController.swift
-index df8e1b9..7d25530 100644
+index df8e1b9..e46c250 100644
 --- a/App/SessionController.swift
 +++ b/App/SessionController.swift
 @@ -2,6 +2,7 @@ import ActionModels
@@ -242,7 +247,7 @@ index df8e1b9..7d25530 100644
              }
          }
      }
-@@ -29,11 +30,17 @@ final class SessionController: ObservableObject {
+@@ -29,11 +30,22 @@ final class SessionController: ObservableObject {
      @Published private(set) var isRunning = false
      @Published private(set) var phase: Phase = .listening
      @Published private(set) var label = "Idle"
@@ -252,6 +257,11 @@ index df8e1b9..7d25530 100644
      @Published private(set) var problem = ""
      @Published private(set) var level: Float = 0
  
++    @Published private(set) var muted = false
++    @Published private(set) var switchingMic = false
++    @Published private(set) var wakeAvailable = false
++    private var inputID = UUID()
++    private var framesTask: Task<Void, Never>?
 +    private var uploads: [UUID: Task<Void, Never>] = [:]
 +    private var upload: Task<Void, Never>?
 +    private var savedIdle: Bool?
@@ -260,7 +270,7 @@ index df8e1b9..7d25530 100644
      private let mic = MicCapture()
      /// Apple's on-device recogniser, used when no Soniox key is stored.
      private let appleSpeech = SpeechPipeline()
-@@ -46,7 +53,7 @@ final class SessionController: ObservableObject {
+@@ -46,7 +58,7 @@ final class SessionController: ObservableObject {
      private var phone: RunnerClient?
      private var work: [Task<Void, Never>] = []
      private var meter: Timer?
@@ -269,7 +279,7 @@ index df8e1b9..7d25530 100644
      private var startedAt: Date?
      private var modelName = ""
      private var lastTask: TaskMetrics?
-@@ -71,6 +78,7 @@ final class SessionController: ObservableObject {
+@@ -71,6 +83,7 @@ final class SessionController: ObservableObject {
          defer { isStarting = false }
          problem = ""
          utterances = []
@@ -277,17 +287,19 @@ index df8e1b9..7d25530 100644
          lastTask = nil
          log.add("session started")
          phase = .thinking
-@@ -83,7 +91,8 @@ final class SessionController: ObservableObject {
+@@ -83,7 +96,10 @@ final class SessionController: ObservableObject {
              let model = try makeModel()
              let phone = try await connectRunner()
              self.phone = phone
 -            let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model)
 +            let limit = min(100, max(1, UserDefaults.standard.object(forKey: "planningCalls") as? Int ?? 24))
-+            let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model, config: .init(maxActions: max(25, limit * 2), maxModelCalls: limit, confirmationSeconds: 5, startsWhileSpeaking: false))
++            let limited = UserDefaults.standard.object(forKey: "limitCalls") as? Bool ?? true
++            let full = UserDefaults.standard.bool(forKey: "fullAccess")
++            let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model, config: .init(maxActions: limited ? max(25, limit * 2) : Int.max, maxModelCalls: limited ? limit : Int.max, confirmationSeconds: full ? 0 : 5, startsWhileSpeaking: false))
              self.loop = loop
              modelName = model.name
              ignoresSpeech = !listening
-@@ -102,6 +111,10 @@ final class SessionController: ObservableObject {
+@@ -102,6 +118,10 @@ final class SessionController: ObservableObject {
              return
          }
  
@@ -298,12 +310,18 @@ index df8e1b9..7d25530 100644
          isRunning = true
          startedAt = .now
          if !island.lastError.isEmpty { problem = island.lastError }
-@@ -123,6 +136,12 @@ final class SessionController: ObservableObject {
+@@ -123,6 +143,18 @@ final class SessionController: ObservableObject {
      }
  
      private func teardown() async {
 +        if let savedIdle { UIApplication.shared.isIdleTimerDisabled = savedIdle }
 +        savedIdle = nil
++        inputID = UUID()
++        framesTask?.cancel()
++        framesTask = nil
++        muted = false
++        switchingMic = false
++        wakeAvailable = false
 +        for pending in uploads.values { pending.cancel() }
 +        uploads.removeAll()
 +        upload = nil
@@ -311,7 +329,7 @@ index df8e1b9..7d25530 100644
          meter?.invalidate()
          meter = nil
          work.forEach { $0.cancel() }
-@@ -141,27 +160,22 @@ final class SessionController: ObservableObject {
+@@ -141,27 +173,22 @@ final class SessionController: ObservableObject {
  
      // MARK: - Parts
  
@@ -353,32 +371,64 @@ index df8e1b9..7d25530 100644
      }
  
      /// Uses the stored pairing with the on-phone runner, or asks the user to approve a new one.
-@@ -186,28 +200,67 @@ final class SessionController: ObservableObject {
+@@ -185,29 +212,104 @@ final class SessionController: ObservableObject {
+         return client
      }
  
++    func setMuted(_ value: Bool) async {
++        guard isRunning, !switchingMic, muted != value else { return }
++        switchingMic = true
++        inputID = UUID()
++        let ticket = inputID
++        defer { if ticket == inputID { switchingMic = false } }
++        muted = value
++        wakeAvailable = false
++        problem = ""
++        heard = ""
++        audioEpoch = Date()
++        framesTask?.cancel()
++        framesTask = nil
++        for pending in uploads.values { pending.cancel() }
++        uploads.removeAll()
++        upload = nil
++        transcribing = false
++        mic.stop()
++        mic.onAudio = nil
++        appleSpeech.stop()
++        usingAppleSpeech = false
++        do {
++            try await startListening()
++            guard inputID == ticket, isRunning else { return }
++            wakeAvailable = value
++        } catch {
++            guard inputID == ticket, isRunning else { return }
++            muted = true
++            problem = value ? "Voice wake unavailable. Tap Unmute." : error.localizedDescription
++        }
++        if phase == .listening { show(.listening, muted ? "Muted" : "Listening", heard: "") }
++    }
++
      private func startListening() async throws {
 -        guard let key = SecretStore.get(.soniox) else {
 -            try await SpeechPipeline.requestPermissions()
 -            appleSpeech.onPartial = { [weak self] text in
 -                Task { @MainActor in self?.receive(.partial(text)) }
--            }
--            appleSpeech.onUtterance = { [weak self] text in
--                Task { @MainActor in self?.receive(.utterance(text)) }
++        let ticket = inputID
 +        let selection = DictationChoice.selected
-+        if selection != .apple {
++        if !muted && selection != .apple {
 +            guard let key = SecretStore.get(.openai), !key.isEmpty else {
 +                throw TranscriptionAPI.Failure(message: "Save an OpenAI API key for dictation or choose On iPhone dictation.")
              }
--            try appleSpeech.start()
--            usingAppleSpeech = true
+-            appleSpeech.onUtterance = { [weak self] text in
+-                Task { @MainActor in self?.receive(.utterance(text)) }
 +            let (frames, sink) = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingNewest(64))
 +            mic.onAudio = { data in _ = sink.yield(data) }
 +            try mic.start()
-+            work.append(Task { @MainActor [weak self] in
++            framesTask = Task { @MainActor [weak self] in
 +                var detector = SpeechClips()
 +                var epoch = Date.distantPast
 +                for await data in frames {
-+                    guard let self, !Task.isCancelled else { return }
++                    guard let self, !Task.isCancelled, self.inputID == ticket, !self.muted else { return }
 +                    if epoch != self.audioEpoch { detector = SpeechClips(); epoch = self.audioEpoch }
 +                    guard let event = detector.push(data) else { continue }
 +                    switch event {
@@ -390,7 +440,9 @@ index df8e1b9..7d25530 100644
 +                        self.sendClip(clip, selection: selection, key: key)
 +                    }
 +                }
-+            })
+             }
+-            try appleSpeech.start()
+-            usingAppleSpeech = true
              return
          }
 -        let recognizer = SonioxSpeechRecognizer(apiKey: key)
@@ -399,17 +451,19 @@ index df8e1b9..7d25530 100644
 -            for await event in recognizer.events {
 -                self?.receive(event)
 +        try await SpeechPipeline.requestPermissions()
++        guard inputID == ticket else { throw CancellationError() }
 +        appleSpeech.onPartial = { [weak self] text in
-+            Task { @MainActor in self?.receive(.partial(text)) }
++            Task { @MainActor in guard self?.inputID == ticket else { return }; self?.receive(.partial(text)) }
 +        }
 +        appleSpeech.onUtterance = { [weak self] text in
-+            Task { @MainActor in self?.receive(.utterance(text)) }
++            Task { @MainActor in guard self?.inputID == ticket else { return }; self?.receive(.utterance(text)) }
 +        }
 +        try appleSpeech.start()
 +        usingAppleSpeech = true
 +    }
 +
 +    private func sendClip(_ clip: Data, selection: DictationChoice, key: String) {
++        guard !muted else { return }
 +        guard uploads.count < 3 else { problem = "Dictation is busy. Repeat after it finishes."; return }
 +        let id = UUID()
 +        let previous = upload
@@ -439,16 +493,24 @@ index df8e1b9..7d25530 100644
      }
  
      private func follow(_ loop: AgentLoop) {
-@@ -234,7 +287,7 @@ final class SessionController: ObservableObject {
+@@ -233,9 +335,15 @@ final class SessionController: ObservableObject {
+         guard let loop else { return }
          switch event {
          case .partial(let text):
++            guard !muted else { return }
              if phase == .listening { show(.listening, "Listening", heard: text) }
 -            Task { await loop.handle(partial: text) }
 +            if phase == .confirming { Task { await loop.cancelPendingConfirmation() } }
          case .utterance(let text):
++            if let next = MicCommand.mutedState(text) {
++                Task { await self.setMuted(next) }
++                return
++            }
++            guard !muted else { return }
              utterances.append(text)
              log.add("heard: \(text)")
-@@ -245,10 +298,15 @@ final class SessionController: ObservableObject {
+             Task { await loop.handle(utterance: text) }
+@@ -245,10 +353,15 @@ final class SessionController: ObservableObject {
          }
      }
  
@@ -465,7 +527,7 @@ index df8e1b9..7d25530 100644
          log.add("injected: \(text)")
          await loop.handle(utterance: text)
      }
-@@ -285,6 +343,7 @@ final class SessionController: ObservableObject {
+@@ -285,15 +398,16 @@ final class SessionController: ObservableObject {
  
      private func apply(_ status: AgentStatus) {
          let phase = Phase(rawValue: status.phase.rawValue) ?? .listening
@@ -473,16 +535,18 @@ index df8e1b9..7d25530 100644
          let detail = status.detail.isEmpty ? (utterances.last ?? "") : status.detail
          show(phase, status.label, heard: detail, countdown: status.countdown.map { Int($0.rounded(.up)) })
      }
-@@ -293,7 +352,7 @@ final class SessionController: ObservableObject {
+ 
+     private func show(_ phase: Phase, _ label: String, heard: String, countdown: Int? = nil) {
          self.phase = phase
-         self.label = label
+-        self.label = label
++        self.label = muted && phase == .listening ? "Muted" : label
          self.heard = heard
 -        island.set(.init(phase: phase, label: label, heard: heard, countdown: countdown))
-+        island.set(.init(phase: phase, label: label, heard: String(heard.prefix(150)), countdown: countdown))
++        island.set(.init(phase: phase, label: self.label, heard: String(heard.prefix(150)), countdown: countdown))
      }
  
      private func describe(_ error: Error) -> String {
-@@ -319,7 +378,7 @@ final class SessionController: ObservableObject {
+@@ -319,7 +433,7 @@ final class SessionController: ObservableObject {
              "audio_buffers": audio.buffers,
              "audio_level": audio.level,
              "model": modelName,

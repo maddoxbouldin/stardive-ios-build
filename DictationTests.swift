@@ -2,6 +2,10 @@ import Foundation
 
 @main struct Checks {
     static func main() {
+        precondition(MicCommand.mutedState("Mute!") == true)
+        precondition(MicCommand.mutedState("Un mute.") == false)
+        precondition(MicCommand.mutedState("unmute") == false)
+        precondition(MicCommand.mutedState("mute this video") == nil)
         var gate = SpeechClips()
         let quiet = Data(count: 3200)
         let sound = Data(repeating: 9, count: 3200)

@@ -53,7 +53,7 @@ private struct ReasoningMenu: View {
                 ForEach(choice.levels, id: \.self) { level in
                     Text(GPTChoice.display(level)).tag(level)
                 }
-            }.labelsHidden().pickerStyle(.menu)
+            }.labelsHidden().pickerStyle(.menu).tint(.secondary)
         }
     }
 }
@@ -69,7 +69,7 @@ private struct OpenAIOptions: View {
                     ForEach(GPTChoice.allCases) { item in
                         Text(item.title).tag(item.rawValue)
                     }
-                }.labelsHidden().pickerStyle(.menu)
+                }.labelsHidden().pickerStyle(.menu).tint(.secondary)
             }
             Divider()
             ReasoningMenu(choice: choice).id(model)
@@ -84,41 +84,50 @@ private struct SessionOptions: View {
     @AppStorage("dictationID") private var dictation = "apple"
     @AppStorage("planningCalls") private var calls = 24
     @AppStorage("stayAwake") private var awake = true
+    @AppStorage("limitCalls") private var limit = true
+    @AppStorage("fullAccess") private var full = false
+    @State private var warning = false
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(spacing: 12) {
             LabeledContent("Dictation") {
                 Picker("Dictation", selection: $dictation) {
                     ForEach(DictationChoice.allCases) { option in
                         Text(option.title).tag(option.rawValue)
                     }
-                }.labelsHidden().pickerStyle(.menu)
+                }.labelsHidden().pickerStyle(.menu).tint(.secondary)
             }
             if dictation != "apple" {
-                Text("Talk sends detected audio, including possible background speech, to OpenAI for paid transcription. Use a quiet room. Pause for a second between commands.").font(.caption)
-                Text("Uses the key saved under OpenAI API, even with a different planning model.").font(.caption)
+                Text("Audio sent to OpenAI · API rates apply").font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             Divider()
-            HStack {
-                Text("Max calls per turn").font(.subheadline.weight(.medium))
-                Spacer()
-                Text(String(calls)).monospacedDigit().font(.headline)
-                    .foregroundStyle(.mint).padding(.horizontal, 12).padding(.vertical, 4)
-                    .background(.mint.opacity(0.12), in: Capsule())
-            }
-            Slider(value: Binding(get: { Double(calls) }, set: { calls = Int($0.rounded()) }), in: 1...100, step: 1)
-                .accessibilityLabel("Max calls per turn")
-            HStack {
-                Text("1")
-                Spacer()
-                Button("Reset to 24") { calls = 24 }.disabled(calls == 24)
-                Spacer()
-                Text("100")
-            }.font(.caption.monospacedDigit())
-            Text("Each correction resets the limit. More calls can increase cost.").font(.caption).foregroundStyle(.secondary)
+            Toggle("Keep awake", isOn: $awake)
             Divider()
-            Toggle("Keep awake during Talk", isOn: $awake)
-            Text("Applies while Stardive is on screen. Other apps use iPhone Auto-Lock.").font(.caption)
-        }.foregroundStyle(.primary)
+            Toggle(isOn: $limit) {
+                HStack {
+                    Text("Limit calls per turn")
+                    Spacer()
+                    Text(limit ? String(calls) : "Unlimited").monospacedDigit().foregroundStyle(.secondary)
+                }
+            }
+            if limit {
+                Slider(value: Binding(get: { Double(calls) }, set: { calls = Int($0.rounded()) }), in: 1...100, step: 1)
+                    .accessibilityLabel("Max calls per turn")
+            } else {
+                Text("No automatic cutoff. Charges can accumulate.").font(.caption).foregroundStyle(.orange)
+            }
+            Divider()
+            Toggle("Full Access", isOn: Binding(get: { full }, set: { enabled in
+                if enabled { warning = true } else { full = false }
+            }))
+            .alert("Enable Full Access?", isPresented: $warning) {
+                Button("Cancel", role: .cancel) {}
+                Button("Enable", role: .destructive) { full = true }
+            } message: {
+                Text("Stardive will skip its countdown, even for sending messages, purchases and deletions. This stays on until switched off. iOS permissions still apply.")
+            }
+        }.toggleStyle(.switch).tint(.orange).panel()
     }
 }
 
@@ -139,19 +148,16 @@ struct IntelligencePanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label("Intelligence", systemImage: "sparkles").font(.headline)
             Picker("Intelligence", selection: $mode) {
                 Text("On iPhone").tag("local")
                 Text("OpenAI API").tag("luna")
                 Text("Free Vision").tag("router")
             }.pickerStyle(.segmented)
             if mode == "local" {
-                Label(DevicePlanner.ready ? "Apple Intelligence" : "Basic commands", systemImage: "iphone").font(.headline)
-                Text(DevicePlanner.ready ? "Uses visible labels and recent steps on this phone." : "Turn on Apple Intelligence for multi-step tasks.")
+                if !DevicePlanner.ready { Text("Enable Apple Intelligence for multi-step tasks.").font(.caption) }
             } else {
                 if luna { OpenAIOptions() } else { Label("OpenRouter \u{00b7} Gemma 4 31B", systemImage: "eye").font(.headline) }
-                Text(luna ? "Billed to your API account. Higher reasoning can cost more." : "Free models only · Nemotron backup").font(.caption).foregroundStyle(.secondary)
-                Text("Screenshots and task history go to " + (luna ? "OpenAI." : "OpenRouter and its providers.")).font(.caption).foregroundStyle(.secondary)
+                Text(luna ? "Screens sent to OpenAI · API rates apply" : "Screens sent to OpenRouter providers").font(.caption).foregroundStyle(.secondary)
                 if saved {
                     DisclosureGroup {
                     Button("Remove " + provider + " key", role: .destructive) {
@@ -159,7 +165,7 @@ struct IntelligencePanel: View {
                         refresh()
                         if saved { error = "Key could not be removed." }
                     }
-                    } label: { Label("Key saved on this iPhone", systemImage: "lock.fill").font(.caption.weight(.medium)).foregroundStyle(.mint) }
+                    } label: { Label("API key saved", systemImage: "lock.fill").font(.caption.weight(.medium)).foregroundStyle(.secondary) }
                 } else {
                     Link("Create " + provider + " key", destination: URL(string: luna ? "https://platform.openai.com/api-keys" : "https://openrouter.ai/settings/keys")!)
                     SecureField(provider + " API key", text: $key)
@@ -174,19 +180,16 @@ struct IntelligencePanel: View {
                         saved = SecretStore.set(value, for: slot)
                         error = saved ? "" : "Keychain could not save this key."
                         key = ""
-                    }.buttonStyle(.borderedProminent)
+                    }.buttonStyle(.bordered)
                 }
                 if !error.isEmpty { Text(error).foregroundStyle(.red) }
             }
         }
         .font(.subheadline)
-        .diveCard()
+        .panel()
         .onAppear { refresh() }
         .onChange(of: mode) { _, _ in refresh() }
 
-        VStack(alignment: .leading, spacing: 12) {
-            Label("Voice & controls", systemImage: "waveform").font(.headline)
-            SessionOptions().font(.subheadline)
-        }.diveCard()
+        SessionOptions().font(.subheadline)
     }
 }
