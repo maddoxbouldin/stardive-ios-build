@@ -1,8 +1,8 @@
 diff --git a/App/ContentView.swift b/App/ContentView.swift
-index 8e8e17f..ff84dc9 100644
+index 8e8e17f..e021b18 100644
 --- a/App/ContentView.swift
 +++ b/App/ContentView.swift
-@@ -3,16 +3,28 @@ import SwiftUI
+@@ -3,16 +3,32 @@ import SwiftUI
  struct ContentView: View {
      @EnvironmentObject private var session: SessionController
  
@@ -22,10 +22,13 @@ index 8e8e17f..ff84dc9 100644
 -        VStack(spacing: 24) {
 +        VStack(spacing: 14) {
              VStack(spacing: 6) {
--                Text("Stardive")
-+                Text(mode == "luna" ? "Stardive · Luna" : "Stardive")
+                 Text("Stardive")
                      .font(.largeTitle.weight(.bold))
 -                Text(session.isRunning ? session.label : "Tap Talk, then leave the app and speak.")
++                if session.isRunning && mode == "luna" {
++                    Text(GPTChoice.selected.title + " \u{00b7} " + GPTChoice.display(GPTChoice.selected.effort))
++                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
++                }
 +                Text(session.isRunning ? session.label : "Choose a model to control your iPhone.")
                      .font(.subheadline)
                      .foregroundStyle(.secondary)
@@ -35,7 +38,7 @@ index 8e8e17f..ff84dc9 100644
  
              LevelBar(level: session.isRunning ? session.level : 0)
                  .frame(height: 6)
-@@ -20,13 +32,15 @@ struct ContentView: View {
+@@ -20,13 +36,15 @@ struct ContentView: View {
  
              ScrollView {
                  VStack(alignment: .leading, spacing: 10) {
@@ -53,7 +56,7 @@ index 8e8e17f..ff84dc9 100644
                          Text(session.heard)
                              .foregroundStyle(.secondary)
                              .frame(maxWidth: .infinity, alignment: .leading)
-@@ -36,6 +50,18 @@ struct ContentView: View {
+@@ -36,6 +54,18 @@ struct ContentView: View {
                  .padding(.horizontal, 20)
              }
  
@@ -72,7 +75,7 @@ index 8e8e17f..ff84dc9 100644
              if !session.problem.isEmpty {
                  Text(session.problem)
                      .font(.footnote)
-@@ -46,14 +72,15 @@ struct ContentView: View {
+@@ -46,14 +76,15 @@ struct ContentView: View {
  
              Button {
                  Task {
@@ -113,7 +116,7 @@ index 72b0c92..8609843 100644
      }
  
 diff --git a/App/SessionController.swift b/App/SessionController.swift
-index df8e1b9..0bcf48d 100644
+index df8e1b9..b28dcdb 100644
 --- a/App/SessionController.swift
 +++ b/App/SessionController.swift
 @@ -19,7 +19,7 @@ final class SessionController: ObservableObject {
@@ -155,11 +158,11 @@ index df8e1b9..0bcf48d 100644
              let phone = try await connectRunner()
              self.phone = phone
 -            let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model)
-+            let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model, config: .init(maxModelCalls: model.name == "GPT-6 Luna" ? 8 : 12, confirmationSeconds: 5, startsWhileSpeaking: false))
++            let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model, config: .init(maxModelCalls: UserDefaults.standard.string(forKey: "commandProvider") == "luna" ? 8 : 12, confirmationSeconds: 5, startsWhileSpeaking: false))
              self.loop = loop
              modelName = model.name
              ignoresSpeech = !listening
-@@ -141,27 +143,19 @@ final class SessionController: ObservableObject {
+@@ -141,27 +143,22 @@ final class SessionController: ObservableObject {
  
      // MARK: - Parts
  
@@ -186,11 +189,14 @@ index df8e1b9..0bcf48d 100644
 +        let mode = UserDefaults.standard.string(forKey: "commandProvider")
 +        if mode == "luna" {
 +            guard let key = SecretStore.get(.openai), !key.isEmpty else { throw Failure.noModelKey }
++            let choice = GPTChoice.selected
++            let effort = choice.effort
++            let tokens = ["none": 1200, "low": 1800, "medium": 3500, "high": 6000, "xhigh": 9000, "max": 12000][effort] ?? 1800
 +            return ChatCompletionsActionModel(.init(
 +                endpoint: URL(string: "https://api.openai.com/v1/chat/completions")!,
-+                apiKey: key, model: "gpt-6-luna", name: "GPT-6 Luna",
-+                extraBody: ["reasoning_effort": "low", "max_completion_tokens": 1800, "store": false],
-+                timeout: 45, sendsScreenshot: true, coordinates: .normalized1000))
++                apiKey: key, model: choice.rawValue, name: choice.title,
++                extraBody: ["reasoning_effort": .string(effort), "max_completion_tokens": .integer(tokens), "store": false],
++                timeout: tokens > 3500 ? 150 : 60, sendsScreenshot: true, coordinates: .normalized1000))
          }
 +        guard mode == "router" else { return DevicePlanner() }
 +        guard let key = SecretStore.get(.openrouter), !key.isEmpty else { throw Failure.noModelKey }
@@ -198,7 +204,7 @@ index df8e1b9..0bcf48d 100644
      }
  
      /// Uses the stored pairing with the on-phone runner, or asks the user to approve a new one.
-@@ -186,28 +180,15 @@ final class SessionController: ObservableObject {
+@@ -186,28 +183,15 @@ final class SessionController: ObservableObject {
      }
  
      private func startListening() async throws {
@@ -235,7 +241,7 @@ index df8e1b9..0bcf48d 100644
      }
  
      private func follow(_ loop: AgentLoop) {
-@@ -245,7 +226,7 @@ final class SessionController: ObservableObject {
+@@ -245,7 +229,7 @@ final class SessionController: ObservableObject {
          }
      }
  
@@ -244,7 +250,7 @@ index df8e1b9..0bcf48d 100644
      func inject(utterance text: String) async {
          guard let loop, !text.isEmpty else { return }
          utterances.append(text)
-@@ -285,6 +266,7 @@ final class SessionController: ObservableObject {
+@@ -285,6 +269,7 @@ final class SessionController: ObservableObject {
  
      private func apply(_ status: AgentStatus) {
          let phase = Phase(rawValue: status.phase.rawValue) ?? .listening
