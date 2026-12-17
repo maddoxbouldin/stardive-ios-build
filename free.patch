@@ -1,0 +1,147 @@
+diff --git a/App/ContentView.swift b/App/ContentView.swift
+index 8e8e17f..5630cdd 100644
+--- a/App/ContentView.swift
++++ b/App/ContentView.swift
+@@ -20,6 +20,7 @@ struct ContentView: View {
+ 
+             ScrollView {
+                 VStack(alignment: .leading, spacing: 10) {
++                    if !session.isRunning { IntelligencePanel().disabled(session.isStarting) }
+                     ForEach(Array(session.utterances.enumerated()), id: \.offset) { _, text in
+                         Text(text)
+                             .frame(maxWidth: .infinity, alignment: .leading)
+@@ -49,11 +50,12 @@ struct ContentView: View {
+                     if session.isRunning { await session.stop() } else { await session.start() }
+                 }
+             } label: {
+-                Label(session.isRunning ? "Stop" : "Talk", systemImage: session.isRunning ? "stop.fill" : "waveform")
++                Label(session.isRunning ? "Stop" : (session.isStarting ? "Connecting…" : "Talk"), systemImage: session.isRunning ? "stop.fill" : "waveform")
+                     .font(.title3.weight(.semibold))
+                     .frame(maxWidth: .infinity)
+                     .padding(.vertical, 16)
+             }
++            .disabled(session.isStarting)
+             .buttonStyle(.borderedProminent)
+             .tint(session.isRunning ? .red : .blue)
+             .accessibilityIdentifier("talk-button")
+diff --git a/App/SessionController.swift b/App/SessionController.swift
+index df8e1b9..1831f46 100644
+--- a/App/SessionController.swift
++++ b/App/SessionController.swift
+@@ -19,7 +19,7 @@ final class SessionController: ObservableObject {
+         var description: String {
+             switch self {
+             case .microphoneDenied: "Microphone access was denied."
+-            case .noModelKey: "No model API key is stored on this iPhone."
++            case .noModelKey: "Save your OpenRouter key or select On iPhone for keyless use."
+             }
+         }
+     }
+@@ -46,7 +46,7 @@ final class SessionController: ObservableObject {
+     private var phone: RunnerClient?
+     private var work: [Task<Void, Never>] = []
+     private var meter: Timer?
+-    private var isStarting = false
++    @Published private(set) var isStarting = false
+     private var startedAt: Date?
+     private var modelName = ""
+     private var lastTask: TaskMetrics?
+@@ -83,7 +83,7 @@ final class SessionController: ObservableObject {
+             let model = try makeModel()
+             let phone = try await connectRunner()
+             self.phone = phone
+-            let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model)
++            let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model, config: .init(startsWhileSpeaking: false))
+             self.loop = loop
+             modelName = model.name
+             ignoresSpeech = !listening
+@@ -141,27 +141,10 @@ final class SessionController: ObservableObject {
+ 
+     // MARK: - Parts
+ 
+-    /// With an OpenRouter key: DeepSeek V4.1 Flash, asked twice if it answers with nothing, then
+-    /// Terra on OpenAI's priority tier. Without one: Inkling on Cerebras, then Terra on GMI Cloud.
+     private func makeModel() throws -> any ActionModel {
+-        let log = log
+-        func logged(_ model: ChatCompletionsActionModel) -> LoggedActionModel {
+-            LoggedActionModel(model: model, log: log)
+-        }
+-        let primary: (any ActionModel)?
+-        let secondary: (any ActionModel)?
+-        if let openRouter = SecretStore.get(.openrouter) {
+-            primary = RetryingActionModel(logged(.deepSeekFlash(apiKey: openRouter)))
+-            secondary = logged(.terraFast(apiKey: openRouter))
+-        } else {
+-            primary = SecretStore.get(.cerebras).map { RetryingActionModel(logged(.inkling(apiKey: $0))) }
+-            secondary = SecretStore.get(.gmi).map { logged(.terra(apiKey: $0)) }
+-        }
+-        switch (primary, secondary) {
+-        case let (primary?, secondary?): return FallbackActionModel(primary: primary, secondary: secondary)
+-        case let (model?, nil), let (nil, model?): return model
+-        case (nil, nil): throw Failure.noModelKey
+-        }
++        guard UserDefaults.standard.bool(forKey: FreeMode.setting) else { return DevicePlanner() }
++        guard let key = SecretStore.get(.openrouter), !key.isEmpty else { throw Failure.noModelKey }
++        return FreeMode.model(key: key)
+     }
+ 
+     /// Uses the stored pairing with the on-phone runner, or asks the user to approve a new one.
+@@ -186,28 +169,15 @@ final class SessionController: ObservableObject {
+     }
+ 
+     private func startListening() async throws {
+-        guard let key = SecretStore.get(.soniox) else {
+-            try await SpeechPipeline.requestPermissions()
+-            appleSpeech.onPartial = { [weak self] text in
+-                Task { @MainActor in self?.receive(.partial(text)) }
+-            }
+-            appleSpeech.onUtterance = { [weak self] text in
+-                Task { @MainActor in self?.receive(.utterance(text)) }
+-            }
+-            try appleSpeech.start()
+-            usingAppleSpeech = true
+-            return
++        try await SpeechPipeline.requestPermissions()
++        appleSpeech.onPartial = { [weak self] text in
++            Task { @MainActor in self?.receive(.partial(text)) }
+         }
+-        let recognizer = SonioxSpeechRecognizer(apiKey: key)
+-        self.recognizer = recognizer
+-        work.append(Task { [weak self] in
+-            for await event in recognizer.events {
+-                self?.receive(event)
+-            }
+-        })
+-        try await recognizer.start(sampleRate: MicCapture.outputSampleRate)
+-        mic.onAudio = { [recognizer] audio in recognizer.append(pcm16: audio) }
+-        try mic.start()
++        appleSpeech.onUtterance = { [weak self] text in
++            Task { @MainActor in self?.receive(.utterance(text)) }
++        }
++        try appleSpeech.start()
++        usingAppleSpeech = true
+     }
+ 
+     private func follow(_ loop: AgentLoop) {
+diff --git a/App/SpeechPipeline.swift b/App/SpeechPipeline.swift
+index 57b4e3a..803fe18 100644
+--- a/App/SpeechPipeline.swift
++++ b/App/SpeechPipeline.swift
+@@ -58,7 +58,7 @@ final class SpeechPipeline {
+ 
+     func start() throws {
+         guard !running else { return }
+-        guard let recognizer, recognizer.isAvailable else { throw Failure.recognizerUnavailable }
++        guard let recognizer, recognizer.isAvailable, recognizer.supportsOnDeviceRecognition else { throw Failure.recognizerUnavailable }
+ 
+         let session = AVAudioSession.sharedInstance()
+         // Mixing keeps other apps' audio playing while we listen.
+@@ -115,7 +115,7 @@ final class SpeechPipeline {
+         let request = SFSpeechAudioBufferRecognitionRequest()
+         request.shouldReportPartialResults = true
+         onDevice = recognizer.supportsOnDeviceRecognition
+-        request.requiresOnDeviceRecognition = onDevice
++        request.requiresOnDeviceRecognition = true
+ 
+         lock.lock()
+         self.request = request
