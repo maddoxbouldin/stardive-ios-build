@@ -776,6 +776,19 @@ index ceab106..e4dd7e9 100644
          XCTAssertEqual(TaskFailure.describe(URLError(.timedOut)), URLError(.timedOut).localizedDescription)
      }
  
+diff --git a/Core/RunnerClient/Sources/RunnerClient/Envelope.swift b/Core/RunnerClient/Sources/RunnerClient/Envelope.swift
+index 9ea4f83..51ca769 100644
+--- a/Core/RunnerClient/Sources/RunnerClient/Envelope.swift
++++ b/Core/RunnerClient/Sources/RunnerClient/Envelope.swift
+@@ -83,7 +83,7 @@ enum Envelope {
+             var mac = keyed
+             mac.update(data: block)
+             let end = min(offset + 32, output.count)
+-            Data(mac.finalize()).withUnsafeBytes { stream in
++            Data(mac.finalize()).withUnsafeBytes { (stream: UnsafeRawBufferPointer) in
+                 for i in offset..<end { output[i] ^= stream[i - offset] }
+             }
+             offset = end
 diff --git a/Core/RunnerClient/Sources/RunnerClient/RunnerClient+PhoneControl.swift b/Core/RunnerClient/Sources/RunnerClient/RunnerClient+PhoneControl.swift
 index eadefe4..9beeefb 100644
 --- a/Core/RunnerClient/Sources/RunnerClient/RunnerClient+PhoneControl.swift
